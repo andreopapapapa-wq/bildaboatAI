@@ -1,0 +1,728 @@
+class_name Ship
+extends Node3D
+## Физический корабль. Блоки склеиваются в жёсткие тела; Мотор/Шарнир/Поршень/Пружина
+## разделяют тела и соединяются суставами. Вода: плавучесть и сопротивление считаются
+## отдельно для каждого блока, поэтому форма и вес корабля реально влияют на езду.
+
+const DIRS_I: Array[Vector3i] = [
+	Vector3i(0, 0, -1), Vector3i(1, 0, 0), Vector3i(0, 0, 1),
+	Vector3i(-1, 0, 0), Vector3i(0, 1, 0), Vector3i(0, -1, 0),
+]
+
+const G := 9.8
+const DRAG_LIN := 0.55
+const DRAG_QUAD := 0.035
+const ENGINE_THRUST := 48.0
+const OUTBOARD_THRUST := 40.0
+const ROCKET_THRUST := 95.0
+const ROCKET_FUEL := 3.2
+const BALLOON_LIFT := 14.0
+const BLADE_K := 20.0
+const RUDDER_K := 22.0
+const MOTOR_SPEED := 7.0
+const MOTOR_IMPULSE := 5.0
+const PISTON_KP := 420.0
+const PISTON_KD := 45.0
+const PISTON_MAX := 700.0
+const SPRING_REST := 0.6
+const MAGNET_RANGE := 11.0
+const CANNON_SPEED := 26.0
+
+class SB:
+	var cell: Vector3i
+	var data: BlockData
+	var type: String = ""
+	var body: RigidBody3D
+	var bi: int = 0
+	var lpos: Vector3 = Vector3.ZERO
+	var lbasis: Basis = Basis.IDENTITY
+	var fwd_local: Vector3 = Vector3(0, 0, -1)
+	var mass: float = 0.5
+	var vol: float = 1.0
+	var dragf: float = 1.0
+	var vis: Node3D
+	var spin_node: Node3D
+	var flame: Node3D
+	var pivot: Node3D
+	var glow: Node3D
+	var fuel: float = ROCKET_FUEL
+	var cooldown: float = 0.0
+	var spin: float = 0.0
+	var sub: float = 0.0
+
+
+class JT:
+	var kind: String = ""
+	var node: Joint3D
+	var base: RigidBody3D
+	var head: RigidBody3D
+	var bi_base: int = 0
+	var bi_head: int = 0
+	var axis_local: Vector3 = Vector3(0, 0, -1)
+	var data: BlockData
+	var lpos: Vector3 = Vector3.ZERO
+	var coil: Node3D
+	var pos: float = 0.0
+
+
+var bodies: Array[RigidBody3D] = []
+var sbs: Array[SB] = []
+var joints: Array[JT] = []
+var main_body: RigidBody3D
+var helm: SB
+var spawn_xf: Transform3D = Transform3D.IDENTITY
+var total_mass: float = 1.0
+var com_local: Vector3 = Vector3.ZERO
+var built: bool = false
+
+# управление
+var throttle: float = 0.0
+var steer: float = 0.0
+var boost: bool = false
+var fire: bool = false
+var action: bool = false
+var controls_enabled: bool = true
+
+var current_fn: Callable = Callable()
+var character: Character
+var seated: bool = true
+var _frame: int = 0
+var _box_shape: BoxShape3D
+var _blade_shape: BoxShape3D
+var _fin_shape: BoxShape3D
+
+var has_rocket: bool = false
+var has_cannon: bool = false
+var has_action: bool = false
+var rocket_fuel_ratio: float = 1.0
+
+signal ball_fired
+
+
+# ------------------------------------------------------------------ сборка
+
+static func _find(parent: Dictionary, x: Vector3i) -> Vector3i:
+	var r: Vector3i = x
+	while parent[r] != r:
+		r = parent[r]
+	var cur: Vector3i = x
+	while parent[cur] != r:
+		var nxt: Vector3i = parent[cur]
+		parent[cur] = r
+		cur = nxt
+	return r
+
+
+static func _union(parent: Dictionary, a: Vector3i, b: Vector3i) -> void:
+	var ra: Vector3i = _find(parent, a)
+	var rb: Vector3i = _find(parent, b)
+	if ra != rb:
+		parent[rb] = ra
+
+
+static func _head_cell(data: Dictionary, c: Vector3i) -> Vector3i:
+	var b: BlockData = data[c]
+	return c + DIRS_I[b.dir]
+
+
+static func _is_cut(data: Dictionary, a: Vector3i, b: Vector3i) -> bool:
+	var da: BlockData = data[a]
+	var db: BlockData = data[b]
+	if BlockDefs.is_joint(da.type) and _head_cell(data, a) == b:
+		return true
+	if BlockDefs.is_joint(db.type) and _head_cell(data, b) == a:
+		return true
+	return false
+
+
+static func _frame_basis(axis: Vector3, col: int) -> Basis:
+	var a: Vector3 = axis.normalized()
+	var u: Vector3 = Vector3.UP if absf(a.y) < 0.9 else Vector3.FORWARD
+	var p: Vector3 = a.cross(u).normalized()
+	var q: Vector3 = a.cross(p).normalized()
+	var bs: Basis
+	if col == 0:
+		bs = Basis(a, p, q)
+	else:
+		bs = Basis(p, q, a)
+	if bs.determinant() < 0.0:
+		if col == 0:
+			bs = Basis(a, -p, q)
+		else:
+			bs = Basis(p, -q, a)
+	return bs
+
+
+## Возвращает "" если успешно, иначе текст ошибки для игрока.
+func build(data: Dictionary, xf: Transform3D) -> String:
+	spawn_xf = xf
+	var cells: Array = data.keys()
+	var helm_cell: Vector3i = Vector3i.ZERO
+	var has_helm: bool = false
+	for c in cells:
+		if (data[c] as BlockData).type == "helm":
+			helm_cell = c
+			has_helm = true
+			break
+	if not has_helm:
+		return "Поставь «Штурвал» (кресло рулевого) — без него не поплывёшь!"
+
+	_box_shape = BoxShape3D.new()
+	_box_shape.size = Vector3(0.96, 0.96, 0.96)
+	_blade_shape = BoxShape3D.new()
+	_blade_shape.size = Vector3(0.96, 0.96, 0.2)
+	_fin_shape = BoxShape3D.new()
+	_fin_shape.size = Vector3(0.2, 0.96, 0.96)
+
+	# 1. Склеиваем соседние блоки в жёсткие группы
+	var parent: Dictionary = {}
+	for c in cells:
+		parent[c] = c
+	for c in cells:
+		var cc: Vector3i = c
+		for d in [Vector3i(1, 0, 0), Vector3i(0, 1, 0), Vector3i(0, 0, 1)]:
+			var n: Vector3i = cc + (d as Vector3i)
+			if data.has(n) and not _is_cut(data, cc, n):
+				_union(parent, cc, n)
+
+	# 2. Суставы между группами
+	var jinfo: Array = []
+	var vidx: int = 0
+	for c in cells:
+		var cc2: Vector3i = c
+		var bd: BlockData = data[cc2]
+		if not BlockDefs.is_joint(bd.type):
+			continue
+		var hc: Vector3i = _head_cell(data, cc2)
+		var head_key: Vector3i
+		if data.has(hc):
+			head_key = hc
+		else:
+			head_key = Vector3i(1000000 + vidx, 0, 0)
+			vidx += 1
+			parent[head_key] = head_key
+		jinfo.append({"cell": cc2, "head_key": head_key, "virtual": not data.has(hc)})
+
+	# 3. Что не связано с главным телом суставами - приклеиваем к нему
+	var main_root: Vector3i = _find(parent, helm_cell)
+	var graph: Dictionary = {}
+	for ji in jinfo:
+		var a: Vector3i = _find(parent, ji["cell"])
+		var b2: Vector3i = _find(parent, ji["head_key"])
+		if not graph.has(a):
+			graph[a] = []
+		if not graph.has(b2):
+			graph[b2] = []
+		(graph[a] as Array).append(b2)
+		(graph[b2] as Array).append(a)
+	var visited: Dictionary = {main_root: true}
+	var queue: Array = [main_root]
+	while not queue.is_empty():
+		var cur: Vector3i = queue.pop_back()
+		if graph.has(cur):
+			for nb in (graph[cur] as Array):
+				if not visited.has(nb):
+					visited[nb] = true
+					queue.append(nb)
+	for c in cells:
+		var r: Vector3i = _find(parent, c)
+		if not visited.has(r):
+			_union(parent, main_root, r)
+			visited[r] = true
+	main_root = _find(parent, main_root)
+
+	# 4. Тела
+	var root_to_body: Dictionary = {}
+	var root_blocks: Dictionary = {}
+	for c in cells:
+		var r2: Vector3i = _find(parent, c)
+		if not root_to_body.has(r2):
+			root_to_body[r2] = _new_body()
+			root_blocks[r2] = []
+		(root_blocks[r2] as Array).append(c)
+	var active_joints: Array = []
+	for ji in jinfo:
+		var br: Vector3i = _find(parent, ji["cell"])
+		var hr: Vector3i = _find(parent, ji["head_key"])
+		if br == hr:
+			continue  # петля: жёстко
+		if not root_to_body.has(hr):
+			root_to_body[hr] = _new_body()
+			root_blocks[hr] = []
+		active_joints.append({"cell": ji["cell"], "br": br, "hr": hr})
+
+	main_body = root_to_body[main_root]
+
+	# 5. Блоки -> формы и модели
+	for r3 in root_blocks.keys():
+		var body: RigidBody3D = root_to_body[r3]
+		for c in (root_blocks[r3] as Array):
+			var sb: SB = _make_block(c, data[c], body)
+			if sb.type == "helm" and c == helm_cell:
+				helm = sb
+	# индексы тел
+	for r4 in root_to_body.keys():
+		var b3: RigidBody3D = root_to_body[r4]
+		bodies.append(b3)
+	for s in sbs:
+		s.bi = bodies.find(s.body)
+
+	# 6. Головы суставов: модель в теле-голове
+	for aj in active_joints:
+		var jc: Vector3i = aj["cell"]
+		var jd: BlockData = data[jc]
+		var hb: RigidBody3D = root_to_body[aj["hr"]]
+		var bb: RigidBody3D = root_to_body[aj["br"]]
+		var lp: Vector3 = BuildWorld.cell_center(jc)
+		var hv: Node3D = BlockDefs.make_head_visual(jd.type, jd.display_color())
+		hv.transform = Transform3D(BlockDefs.basis_for_dir(jd.dir), lp)
+		hb.add_child(hv)
+		# для пустой головы - крошечная форма, чтобы тело было валидным
+		if (root_blocks[aj["hr"]] as Array).is_empty():
+			var cs := CollisionShape3D.new()
+			var sp := SphereShape3D.new()
+			sp.radius = 0.12
+			cs.shape = sp
+			cs.position = lp
+			hb.add_child(cs)
+			hb.collision_layer = 0
+			hb.collision_mask = 0
+		var jt := JT.new()
+		jt.kind = BlockDefs.get_def(jd.type)["joint"]
+		jt.base = bb
+		jt.head = hb
+		jt.data = jd
+		jt.lpos = lp
+		jt.axis_local = BlockDefs.DIRS[jd.dir]
+		var vis_base: Node3D
+		for s2 in sbs:
+			if s2.cell == jc:
+				vis_base = s2.vis
+		if vis_base != null:
+			jt.coil = vis_base.get_node_or_null("Coil") as Node3D
+		joints.append(jt)
+
+	# 7. Масса / центр масс / инерция
+	var tm: float = 0.0
+	var cm: Vector3 = Vector3.ZERO
+	for b4 in bodies:
+		var list: Array = []
+		for s3 in sbs:
+			if s3.body == b4:
+				list.append(s3)
+		_finalize_body(b4, list)
+	for s4 in sbs:
+		tm += s4.mass
+		cm += s4.lpos * s4.mass
+	total_mass = maxf(tm, 0.1)
+	com_local = cm / total_mass
+
+	# 8. Исключаем столкновения между частями корабля
+	for i in bodies.size():
+		for j in range(i + 1, bodies.size()):
+			bodies[i].add_collision_exception_with(bodies[j])
+
+	# 9. Суставы
+	for jt2 in joints:
+		_create_joint(jt2)
+		jt2.bi_base = bodies.find(jt2.base)
+		jt2.bi_head = bodies.find(jt2.head)
+
+	for s5 in sbs:
+		match s5.type:
+			"rocket":
+				has_rocket = true
+			"cannon":
+				has_cannon = true
+	for jt3 in joints:
+		if (jt3.kind == "motor" or jt3.kind == "piston") and jt3.data.channel() == 2:
+			has_action = true
+
+	built = true
+	return ""
+
+
+func _new_body() -> RigidBody3D:
+	var b := RigidBody3D.new()
+	b.collision_layer = 1
+	b.collision_mask = 2
+	b.can_sleep = false
+	b.linear_damp = 0.03
+	b.angular_damp = 0.25
+	b.center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
+	add_child(b)
+	b.global_transform = spawn_xf
+	return b
+
+
+func _make_block(c: Vector3i, bd: BlockData, body: RigidBody3D) -> SB:
+	var def: Dictionary = BlockDefs.get_def(bd.type)
+	var s := SB.new()
+	s.cell = c
+	s.data = bd
+	s.type = bd.type
+	s.body = body
+	s.lpos = BuildWorld.cell_center(c)
+	s.lbasis = BlockDefs.basis_for_dir(bd.dir)
+	s.fwd_local = BlockDefs.DIRS[bd.dir]
+	s.mass = def["mass"]
+	s.vol = def["vol"]
+	s.dragf = minf(s.vol, 1.0)
+	var cs := CollisionShape3D.new()
+	match bd.type:
+		"blade":
+			cs.shape = _blade_shape
+		"rudder":
+			cs.shape = _fin_shape
+		_:
+			cs.shape = _box_shape
+	cs.transform = Transform3D(s.lbasis, s.lpos)
+	body.add_child(cs)
+	var v: Node3D = BlockDefs.make_visual(bd.type, bd.display_color())
+	v.transform = Transform3D(s.lbasis, s.lpos)
+	body.add_child(v)
+	s.vis = v
+	s.spin_node = v.find_child("Spin", true, false) as Node3D
+	s.flame = v.find_child("Flame", true, false) as Node3D
+	s.pivot = v.find_child("Pivot", true, false) as Node3D
+	s.glow = v.find_child("Glow", true, false) as Node3D
+	sbs.append(s)
+	return s
+
+
+func _finalize_body(b: RigidBody3D, list: Array) -> void:
+	var m: float = 0.0
+	var com: Vector3 = Vector3.ZERO
+	for s in list:
+		var sb: SB = s
+		m += sb.mass
+		com += sb.lpos * sb.mass
+	if m <= 0.0:
+		m = 0.15
+		com = b.to_local(b.global_position)
+		# голова без блоков: центр - в точке сустава (берём из первой формы)
+		for ch in b.get_children():
+			if ch is CollisionShape3D:
+				com = (ch as CollisionShape3D).position
+				break
+	else:
+		com /= m
+	var inertia: Vector3 = Vector3.ZERO
+	for s in list:
+		var sb2: SB = s
+		var r: Vector3 = sb2.lpos - com
+		inertia.x += sb2.mass * (r.y * r.y + r.z * r.z + 0.17)
+		inertia.y += sb2.mass * (r.x * r.x + r.z * r.z + 0.17)
+		inertia.z += sb2.mass * (r.x * r.x + r.y * r.y + 0.17)
+	inertia = inertia.max(Vector3(0.05, 0.05, 0.05))
+	b.mass = m
+	b.center_of_mass = com
+	b.inertia = inertia
+
+
+func _create_joint(jt: JT) -> void:
+	var node: Joint3D
+	var fb: Basis
+	if jt.kind == "motor" or jt.kind == "hinge":
+		node = HingeJoint3D.new()
+		fb = _frame_basis(jt.axis_local, 1)
+	else:
+		node = SliderJoint3D.new()
+		fb = _frame_basis(jt.axis_local, 0)
+	add_child(node)
+	node.global_transform = spawn_xf * Transform3D(fb, jt.lpos)
+	node.node_a = node.get_path_to(jt.base)
+	node.node_b = node.get_path_to(jt.head)
+	if jt.kind == "motor":
+		var hj: HingeJoint3D = node as HingeJoint3D
+		hj.set_param(HingeJoint3D.PARAM_MOTOR_MAX_IMPULSE, MOTOR_IMPULSE)
+		hj.set_flag(HingeJoint3D.FLAG_ENABLE_MOTOR, true)
+		hj.set_param(HingeJoint3D.PARAM_MOTOR_TARGET_VELOCITY, 0.0)
+	elif jt.kind == "piston" or jt.kind == "spring":
+		var sj: SliderJoint3D = node as SliderJoint3D
+		sj.set_param(SliderJoint3D.PARAM_LINEAR_LIMIT_UPPER, 1.4 if jt.kind == "spring" else 1.25)
+		sj.set_param(SliderJoint3D.PARAM_LINEAR_LIMIT_LOWER, 0.0)
+	jt.node = node
+
+
+# ------------------------------------------------------------------ персонаж
+
+func attach_character(ch: Character) -> void:
+	character = ch
+	if ch.get_parent() != null:
+		ch.get_parent().remove_child(ch)
+	helm.body.add_child(ch)
+	seated = true
+	_place_character()
+
+
+func _place_character() -> void:
+	if character == null or helm == null:
+		return
+	var seat_xf := Transform3D(helm.lbasis, helm.lpos)
+	if seated:
+		character.transform = seat_xf * Transform3D(Basis.IDENTITY, Vector3(0, -0.33, 0.1))
+		character.set_mode("sit")
+	else:
+		character.transform = seat_xf * Transform3D(Basis.IDENTITY, Vector3(0, 0.06, 0.05))
+		character.set_mode("stand_here")
+
+
+func set_seated(v: bool) -> void:
+	seated = v
+	_place_character()
+
+
+func cheer() -> void:
+	if character != null:
+		character.set_mode("cheer")
+		if not seated:
+			seated = true
+			var seat_xf := Transform3D(helm.lbasis, helm.lpos)
+			character.transform = seat_xf * Transform3D(Basis.IDENTITY, Vector3(0, -0.33, 0.1))
+			character.set_mode("cheer")
+
+
+# ------------------------------------------------------------------ информация
+
+func speed() -> float:
+	if main_body == null:
+		return 0.0
+	return main_body.linear_velocity.length()
+
+
+func center() -> Vector3:
+	if main_body == null:
+		return Vector3.ZERO
+	return main_body.global_transform * main_body.center_of_mass
+
+
+func heading_yaw() -> float:
+	var f: Vector3 = main_body.global_transform.basis * helm.fwd_local
+	return atan2(-f.x, -f.z)
+
+
+func _channel_value(bd: BlockData) -> float:
+	var v: float = 0.0
+	match bd.channel():
+		0:
+			v = throttle
+		1:
+			v = steer
+		2:
+			v = 1.0 if action else 0.0
+	if bd.inverted():
+		v = -v
+	return v
+
+
+# ------------------------------------------------------------------ физика
+
+func _physics_process(delta: float) -> void:
+	if not built:
+		return
+	_frame += 1
+	var thr: float = throttle if (controls_enabled and seated) else 0.0
+	var str_: float = steer if (controls_enabled and seated) else 0.0
+	var boost_on: bool = boost and controls_enabled and seated
+	var fire_on: bool = fire and controls_enabled and seated
+	var act_on: bool = action and controls_enabled and seated
+
+	var n: int = bodies.size()
+	var xfs: Array[Transform3D] = []
+	var coms: Array[Vector3] = []
+	var forces: Array[Vector3] = []
+	var torques: Array[Vector3] = []
+	for b in bodies:
+		var x: Transform3D = b.global_transform
+		xfs.append(x)
+		coms.append(x * b.center_of_mass)
+		forces.append(Vector3.ZERO)
+		torques.append(Vector3.ZERO)
+
+	var has_current: bool = current_fn.is_valid()
+	var magnets: Array[Vector3] = []
+
+	for s in sbs:
+		var bi: int = s.bi
+		var xf: Transform3D = xfs[bi]
+		var body: RigidBody3D = s.body
+		var wp: Vector3 = xf * s.lpos
+		var rel: Vector3 = wp - coms[bi]
+		var wv: Vector3 = body.linear_velocity + body.angular_velocity.cross(rel)
+		var cur: Vector3 = current_fn.call(wp) if has_current else Vector3.ZERO
+		var vr: Vector3 = wv - cur
+		var depth: float = Water.height(wp.x, wp.z) - wp.y
+		var sub: float = clampf(depth + 0.5, 0.0, 1.0)
+		s.sub = sub
+		var f: Vector3 = Vector3.ZERO
+		if sub > 0.0:
+			f += Vector3.UP * (G * s.vol * sub)
+			var sp: float = vr.length()
+			f -= vr * ((DRAG_LIN + DRAG_QUAD * sp) * sub * s.dragf)
+		else:
+			f -= wv * (0.04 * s.dragf)
+
+		var bas: Basis = xf.basis * s.lbasis
+		match s.type:
+			"engine", "outboard":
+				var side: float = clampf(-(s.lpos.x - com_local.x) / 1.5, -1.0, 1.0)
+				var u: float = thr + str_ * 0.7 * side
+				if s.type == "outboard":
+					u = thr + str_ * 0.25 * side
+				u = clampf(u, -0.6, 1.0)
+				var dirw: Vector3 = bas * Vector3(0, 0, -1)
+				if s.type == "outboard":
+					var phi: float = str_ * 0.55
+					dirw = Basis(bas * Vector3.UP, phi) * dirw
+					if s.pivot != null:
+						s.pivot.rotation.y = lerpf(s.pivot.rotation.y, phi, minf(1.0, delta * 10.0))
+				var th: float = ENGINE_THRUST if s.type == "engine" else OUTBOARD_THRUST
+				f += dirw * (th * u * (0.35 + 0.65 * clampf(sub * 1.4, 0.0, 1.0)))
+				var target_spin: float = u * 30.0 * clampf(sub * 2.0, 0.25, 1.0)
+				s.spin = lerpf(s.spin, target_spin, minf(1.0, delta * 6.0))
+				if s.spin_node != null:
+					s.spin_node.rotate_object_local(Vector3(0, 0, 1), s.spin * delta)
+			"rocket":
+				var on: bool = boost_on and s.fuel > 0.0
+				if on:
+					s.fuel -= delta
+					f += (bas * Vector3(0, 0, -1)) * ROCKET_THRUST
+				if s.flame != null:
+					s.flame.visible = on
+					if on:
+						s.flame.scale = Vector3(1, 1, randf_range(0.7, 1.2))
+			"balloon":
+				f += Vector3.UP * BALLOON_LIFT
+				f -= wv * 0.25
+			"blade":
+				if sub > 0.0:
+					var nrm: Vector3 = bas * Vector3(0, 0, 1)
+					f -= nrm * (vr.dot(nrm) * BLADE_K * sub)
+			"rudder":
+				var phi2: float = str_ * 0.55
+				var nrm2: Vector3 = Basis(bas * Vector3.UP, phi2) * (bas * Vector3(1, 0, 0))
+				if s.pivot != null:
+					s.pivot.rotation.y = lerpf(s.pivot.rotation.y, phi2, minf(1.0, delta * 10.0))
+				if sub > 0.0:
+					f -= nrm2 * (vr.dot(nrm2) * RUDDER_K * sub)
+			"cannon":
+				s.cooldown -= delta
+				if fire_on and s.cooldown <= 0.0:
+					s.cooldown = 0.8
+					var dirc: Vector3 = bas * Vector3(0, 0, -1)
+					_fire_ball(wp + dirc * 0.9, wv + dirc * CANNON_SPEED)
+					body.apply_impulse(-dirc * 7.5, wp - xf.origin)
+			"magnet":
+				magnets.append(wp)
+
+		forces[bi] += f
+		torques[bi] += rel.cross(f)
+
+	# Магниты: притягивают монеты и железные ящики
+	if not magnets.is_empty():
+		_magnet_step(magnets, delta, forces, torques, coms)
+	for s2 in sbs:
+		if s2.glow != null:
+			s2.glow.visible = not magnets.is_empty()
+
+	# Суставы
+	for j in joints:
+		var jwp: Vector3 = xfs[j.bi_base] * j.lpos
+		match j.kind:
+			"motor":
+				var hj: HingeJoint3D = j.node as HingeJoint3D
+				var v: float = _channel_value(j.data) if (controls_enabled and seated) else 0.0
+				if j.data.channel() == 0 or absf(v) > 0.05:
+					hj.set_flag(HingeJoint3D.FLAG_ENABLE_MOTOR, true)
+					hj.set_param(HingeJoint3D.PARAM_MOTOR_TARGET_VELOCITY, v * MOTOR_SPEED)
+				else:
+					hj.set_flag(HingeJoint3D.FLAG_ENABLE_MOTOR, false)
+			"piston", "spring":
+				var axis_w: Vector3 = xfs[j.bi_base].basis * j.axis_local
+				var pos: float = (xfs[j.bi_head].origin - xfs[j.bi_base].origin).dot(axis_w)
+				var vrel: float = (j.head.linear_velocity - j.base.linear_velocity).dot(axis_w)
+				j.pos = pos
+				var fa: float = 0.0
+				if j.kind == "piston":
+					var v2: float = _channel_value(j.data) if (controls_enabled and seated) else 0.0
+					var target: float = 1.0 if v2 > 0.3 else 0.0
+					fa = clampf(PISTON_KP * (target - pos) - PISTON_KD * vrel, -PISTON_MAX, PISTON_MAX)
+				else:
+					var hm: float = clampf(j.head.mass, 0.3, 30.0)
+					fa = (70.0 + 60.0 * hm) * (SPRING_REST - pos) - (4.0 + 1.5 * hm) * vrel
+				var fv: Vector3 = axis_w * fa
+				forces[j.bi_head] += fv
+				torques[j.bi_head] += (jwp - coms[j.bi_head]).cross(fv)
+				forces[j.bi_base] -= fv
+				torques[j.bi_base] -= (jwp - coms[j.bi_base]).cross(fv)
+				if j.coil != null:
+					j.coil.scale.z = clampf((0.89 + pos) / 0.89, 0.3, 3.5)
+
+	for i in n:
+		bodies[i].apply_central_force(forces[i])
+		bodies[i].apply_torque(torques[i])
+
+	rocket_fuel_ratio = 0.0
+	var rc: int = 0
+	for s3 in sbs:
+		if s3.type == "rocket":
+			rocket_fuel_ratio += clampf(s3.fuel / ROCKET_FUEL, 0.0, 1.0)
+			rc += 1
+	if rc > 0:
+		rocket_fuel_ratio /= float(rc)
+
+
+func _magnet_step(magnets: Array[Vector3], delta: float, forces: Array[Vector3], torques: Array[Vector3], coms: Array[Vector3]) -> void:
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return
+	if _frame % 3 == 0:
+		for coin in tree.get_nodes_in_group("coin"):
+			var cn: Node3D = coin as Node3D
+			if cn == null:
+				continue
+			var best: Vector3 = Vector3.ZERO
+			var bd: float = MAGNET_RANGE
+			for m in magnets:
+				var d: float = cn.global_position.distance_to(m)
+				if d < bd:
+					bd = d
+					best = m
+			if bd < MAGNET_RANGE:
+				cn.global_position = cn.global_position.move_toward(best, 22.0 * delta * 3.0)
+	for crate in tree.get_nodes_in_group("iron"):
+		var rb: RigidBody3D = crate as RigidBody3D
+		if rb == null:
+			continue
+		for m2 in magnets:
+			var dv: Vector3 = m2 - rb.global_position
+			var dist: float = dv.length()
+			if dist < MAGNET_RANGE and dist > 0.5:
+				var pull: Vector3 = dv.normalized() * (90.0 / maxf(dist, 1.5))
+				rb.apply_central_force(pull)
+				forces[bodies.find(main_body)] -= pull * 0.5
+
+
+func _fire_ball(pos: Vector3, vel: Vector3) -> void:
+	var ball := RigidBody3D.new()
+	ball.collision_layer = 4
+	ball.collision_mask = 2
+	ball.mass = 0.8
+	ball.add_to_group("ball")
+	var cs := CollisionShape3D.new()
+	var sp := SphereShape3D.new()
+	sp.radius = 0.22
+	cs.shape = sp
+	ball.add_child(cs)
+	BlockDefs._sph(ball, 0.22, Vector3.ZERO, Color(0.1, 0.1, 0.12), 0.7, 0.35)
+	add_child(ball)
+	ball.global_position = pos
+	ball.linear_velocity = vel
+	var t := Timer.new()
+	t.wait_time = 6.0
+	t.one_shot = true
+	t.autostart = true
+	t.timeout.connect(ball.queue_free)
+	ball.add_child(t)
+	ball_fired.emit()

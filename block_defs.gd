@@ -1,0 +1,314 @@
+class_name BlockDefs
+extends RefCounted
+## Каталог блоков и процедурные модели (всё рисуется кодом, без внешних моделей).
+## Передняя сторона блока всегда -Z. Для механизмов "front" = куда смотрит голова/тяга.
+
+const DIRS: Array[Vector3] = [
+	Vector3(0, 0, -1), Vector3(1, 0, 0), Vector3(0, 0, 1),
+	Vector3(-1, 0, 0), Vector3(0, 1, 0), Vector3(0, -1, 0),
+]
+const DIR_NAMES: Array[String] = ["вперёд", "вправо", "назад", "влево", "вверх", "вниз"]
+const CATEGORIES: Array[String] = ["Блоки", "Сиденья", "Движение", "Механизмы"]
+const CHANNEL_NAMES: Array[String] = ["Газ", "Руль", "Кнопка"]
+
+const ORDER: Array[String] = [
+	"wood", "metal", "float", "blade", "rudder",
+	"seat", "helm",
+	"engine", "outboard", "rocket", "balloon", "cannon",
+	"motor", "piston", "spring", "hinge", "magnet",
+]
+
+static var DEFS: Dictionary = _make_defs()
+static var _mat_cache: Dictionary = {}
+static var _mesh_cache: Dictionary = {}
+
+
+static func _d(name: String, cat: int, mass: float, vol: float, col: Color, directional: bool, hint: String, joint: String = "") -> Dictionary:
+	return {
+		"name": name, "cat": cat, "mass": mass, "vol": vol, "color": col,
+		"dir": directional, "hint": hint, "joint": joint,
+	}
+
+
+static func _make_defs() -> Dictionary:
+	var d: Dictionary = {
+		"wood": _d("Дерево", 0, 0.5, 1.0, Color(0.80, 0.56, 0.30), false, "Обычный блок. Плавает."),
+		"metal": _d("Металл", 0, 2.2, 1.0, Color(0.62, 0.67, 0.72), false, "Тяжёлый. Ставь вниз как балласт."),
+		"float": _d("Поплавок", 0, 0.15, 1.8, Color(0.95, 0.45, 0.15), false, "Очень лёгкий, сильно держит на воде."),
+		"blade": _d("Лопасть", 0, 0.3, 0.3, Color(0.35, 0.75, 0.9), true, "Пластина. Лопасти на моторе = гребное колесо."),
+		"rudder": _d("Руль", 0, 0.3, 0.3, Color(0.9, 0.3, 0.3), true, "Поворачивается вместе со штурвалом."),
+		"seat": _d("Сиденье", 1, 0.5, 1.0, Color(0.75, 0.5, 0.3), true, "Обычное кресло. Просто посидеть."),
+		"helm": _d("Штурвал", 1, 0.6, 1.0, Color(0.55, 0.35, 0.2), true, "Кресло рулевого. Без него не поплывёшь!"),
+		"engine": _d("Двигатель", 2, 1.4, 0.8, Color(0.3, 0.33, 0.38), true, "Толкает вперёд (стрелка). Работает в воде."),
+		"outboard": _d("Подвесной", 2, 1.2, 0.6, Color(0.85, 0.75, 0.2), true, "Двигатель, который поворачивается рулём."),
+		"rocket": _d("Ракета", 2, 0.8, 0.5, Color(0.9, 0.9, 0.95), true, "Мощный рывок на кнопку. Топливо ограничено."),
+		"balloon": _d("Шар", 2, 0.2, 0.2, Color(0.95, 0.25, 0.3), false, "Тянет вверх. Можно летать!"),
+		"cannon": _d("Пушка", 2, 1.2, 0.6, Color(0.25, 0.25, 0.28), true, "Стреляет ядрами. Отдача толкает назад."),
+		"motor": _d("Мотор", 3, 1.2, 1.0, Color(0.25, 0.45, 0.8), true, "Крутит всё, что приделано к голове. Режим - в Настройке."),
+		"piston": _d("Поршень", 3, 1.0, 1.0, Color(0.7, 0.72, 0.78), true, "Выдвигает голову на кнопку (режим - в Настройке)."),
+		"spring": _d("Пружина", 3, 0.6, 1.0, Color(0.85, 0.85, 0.3), true, "Пружинит. Прыгай и отскакивай!"),
+		"hinge": _d("Шарнир", 3, 0.5, 1.0, Color(0.95, 0.75, 0.25), true, "Свободно вращается. Для дверей и крыльев."),
+		"magnet": _d("Магнит", 3, 1.5, 0.8, Color(0.85, 0.2, 0.2), false, "Притягивает монеты и железные ящики."),
+	}
+	for k in ["motor", "piston", "spring", "hinge"]:
+		(d[k] as Dictionary)["joint"] = k
+	return d
+
+
+static func get_def(type: String) -> Dictionary:
+	return DEFS[type]
+
+
+static func is_joint(type: String) -> bool:
+	return (DEFS[type]["joint"] as String) != ""
+
+
+static func basis_for_dir(d: int) -> Basis:
+	var up: Vector3 = Vector3.UP
+	if d >= 4:
+		up = Vector3(0, 0, -1)
+	return Basis.looking_at(DIRS[d], up)
+
+
+# ---------------------------------------------------------------- материалы
+
+static func mat(c: Color, metallic: float = 0.0, rough: float = 0.75, emissive: float = 0.0) -> StandardMaterial3D:
+	var key: String = "%s_%.1f_%.1f_%.1f" % [c.to_html(true), metallic, rough, emissive]
+	if _mat_cache.has(key):
+		return _mat_cache[key]
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.metallic = metallic
+	m.roughness = rough
+	if emissive > 0.0:
+		m.emission_enabled = true
+		m.emission = c
+		m.emission_energy_multiplier = emissive
+	_mat_cache[key] = m
+	return m
+
+
+static func _box_mesh(size: Vector3) -> BoxMesh:
+	var key: String = "b%s" % size
+	if _mesh_cache.has(key):
+		return _mesh_cache[key]
+	var m := BoxMesh.new()
+	m.size = size
+	_mesh_cache[key] = m
+	return m
+
+
+static func _put(parent: Node3D, mesh: Mesh, pos: Vector3, col: Color, rot_deg: Vector3 = Vector3.ZERO, metallic: float = 0.0, rough: float = 0.75, emissive: float = 0.0) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = mat(col, metallic, rough, emissive)
+	mi.position = pos
+	if rot_deg != Vector3.ZERO:
+		mi.rotation_degrees = rot_deg
+	parent.add_child(mi)
+	return mi
+
+
+static func _box(parent: Node3D, size: Vector3, pos: Vector3, col: Color, rot_deg: Vector3 = Vector3.ZERO, metallic: float = 0.0, rough: float = 0.75, emissive: float = 0.0) -> MeshInstance3D:
+	return _put(parent, _box_mesh(size), pos, col, rot_deg, metallic, rough, emissive)
+
+
+static func _cyl(parent: Node3D, r_top: float, r_bot: float, h: float, pos: Vector3, col: Color, rot_deg: Vector3 = Vector3.ZERO, metallic: float = 0.0, rough: float = 0.75, emissive: float = 0.0, seg: int = 12) -> MeshInstance3D:
+	var key: String = "c%.3f_%.3f_%.3f_%d" % [r_top, r_bot, h, seg]
+	var m: CylinderMesh
+	if _mesh_cache.has(key):
+		m = _mesh_cache[key]
+	else:
+		m = CylinderMesh.new()
+		m.top_radius = r_top
+		m.bottom_radius = r_bot
+		m.height = h
+		m.radial_segments = seg
+		m.rings = 1
+		_mesh_cache[key] = m
+	return _put(parent, m, pos, col, rot_deg, metallic, rough, emissive)
+
+
+static func _sph(parent: Node3D, r: float, pos: Vector3, col: Color, metallic: float = 0.0, rough: float = 0.6, emissive: float = 0.0, seg: int = 14) -> MeshInstance3D:
+	var key: String = "s%.3f_%d" % [r, seg]
+	var m: SphereMesh
+	if _mesh_cache.has(key):
+		m = _mesh_cache[key]
+	else:
+		m = SphereMesh.new()
+		m.radius = r
+		m.height = r * 2.0
+		m.radial_segments = seg
+		m.rings = maxi(4, seg / 2)
+		_mesh_cache[key] = m
+	return _put(parent, m, pos, col, Vector3.ZERO, metallic, rough, emissive)
+
+
+static func _torus(parent: Node3D, inner: float, outer: float, pos: Vector3, col: Color, rot_deg: Vector3 = Vector3.ZERO, metallic: float = 0.0, rough: float = 0.5) -> MeshInstance3D:
+	var key: String = "t%.3f_%.3f" % [inner, outer]
+	var m: TorusMesh
+	if _mesh_cache.has(key):
+		m = _mesh_cache[key]
+	else:
+		m = TorusMesh.new()
+		m.inner_radius = inner
+		m.outer_radius = outer
+		m.rings = 14
+		m.ring_segments = 6
+		_mesh_cache[key] = m
+	return _put(parent, m, pos, col, rot_deg, metallic, rough)
+
+
+static func _node(parent: Node3D, name: String, pos: Vector3 = Vector3.ZERO) -> Node3D:
+	var n := Node3D.new()
+	n.name = name
+	n.position = pos
+	parent.add_child(n)
+	return n
+
+
+static func shade(c: Color, f: float) -> Color:
+	return Color(clampf(c.r * f, 0, 1), clampf(c.g * f, 0, 1), clampf(c.b * f, 0, 1), 1.0)
+
+
+# ---------------------------------------------------------------- модели
+
+## Основная модель блока (центр - в нуле, перед - в -Z).
+static func make_visual(type: String, col: Color) -> Node3D:
+	var root := Node3D.new()
+	root.name = "V_" + type
+	var dark: Color = shade(col, 0.6)
+	var light: Color = shade(col, 1.25)
+	match type:
+		"wood":
+			_box(root, Vector3(0.98, 0.98, 0.98), Vector3.ZERO, col)
+			_box(root, Vector3(1.0, 0.16, 1.0), Vector3.ZERO, dark)
+		"metal":
+			_box(root, Vector3(0.98, 0.98, 0.98), Vector3.ZERO, col, Vector3.ZERO, 0.8, 0.35)
+			_box(root, Vector3(1.0, 0.22, 1.0), Vector3.ZERO, dark, Vector3.ZERO, 0.8, 0.35)
+		"float":
+			_box(root, Vector3(0.98, 0.98, 0.98), Vector3.ZERO, col, Vector3.ZERO, 0.0, 0.4)
+			_box(root, Vector3(1.0, 0.26, 1.0), Vector3.ZERO, Color(0.97, 0.97, 0.97))
+		"blade":
+			_box(root, Vector3(0.98, 0.98, 0.12), Vector3.ZERO, col, Vector3.ZERO, 0.0, 0.4)
+			_box(root, Vector3(0.98, 0.14, 0.2), Vector3(0, -0.42, 0), dark)
+		"rudder":
+			var pivot: Node3D = _node(root, "Pivot")
+			_box(pivot, Vector3(0.12, 0.98, 0.98), Vector3.ZERO, col, Vector3.ZERO, 0.0, 0.4)
+			_box(pivot, Vector3(0.2, 0.14, 0.98), Vector3(0, 0.42, 0), dark)
+		"seat":
+			_seat_parts(root, col, false)
+		"helm":
+			_seat_parts(root, col, true)
+		"engine":
+			_cyl(root, 0.3, 0.34, 0.8, Vector3(0, 0, 0.0), col, Vector3(90, 0, 0), 0.6, 0.4)
+			_box(root, Vector3(0.5, 0.2, 0.5), Vector3(0, 0.34, 0.0), Color(0.85, 0.2, 0.2))
+			_cyl(root, 0.0, 0.14, 0.3, Vector3(0, 0.55, -0.1), Color(1, 0.85, 0.2), Vector3(-90, 0, 0), 0.0, 0.5, 0.3)
+			var spin: Node3D = _node(root, "Spin", Vector3(0, 0, 0.5))
+			_cyl(spin, 0.06, 0.06, 0.2, Vector3.ZERO, Color(0.2, 0.2, 0.2), Vector3(90, 0, 0))
+			_box(spin, Vector3(0.9, 0.12, 0.04), Vector3.ZERO, Color(0.8, 0.8, 0.85), Vector3.ZERO, 0.7, 0.3)
+			_box(spin, Vector3(0.12, 0.9, 0.04), Vector3.ZERO, Color(0.8, 0.8, 0.85), Vector3.ZERO, 0.7, 0.3)
+		"outboard":
+			var piv: Node3D = _node(root, "Pivot")
+			_box(piv, Vector3(0.5, 0.4, 0.6), Vector3(0, 0.3, 0.1), col)
+			_cyl(piv, 0.07, 0.07, 0.95, Vector3(0, -0.1, 0.1), Color(0.3, 0.3, 0.33), Vector3.ZERO, 0.6, 0.4)
+			var spin2: Node3D = _node(piv, "Spin", Vector3(0, -0.5, 0.3))
+			_cyl(spin2, 0.07, 0.07, 0.15, Vector3.ZERO, Color(0.2, 0.2, 0.2), Vector3(90, 0, 0))
+			_box(spin2, Vector3(0.7, 0.1, 0.04), Vector3.ZERO, Color(0.8, 0.8, 0.85), Vector3.ZERO, 0.7, 0.3)
+			_box(spin2, Vector3(0.1, 0.7, 0.04), Vector3.ZERO, Color(0.8, 0.8, 0.85), Vector3.ZERO, 0.7, 0.3)
+			_cyl(root, 0.0, 0.12, 0.28, Vector3(0, 0.58, -0.1), Color(1, 0.85, 0.2), Vector3(-90, 0, 0), 0.0, 0.5, 0.3)
+		"rocket":
+			_cyl(root, 0.26, 0.28, 0.7, Vector3(0, 0, 0.05), col, Vector3(90, 0, 0), 0.3, 0.4)
+			_cyl(root, 0.0, 0.26, 0.3, Vector3(0, 0, -0.45), Color(0.9, 0.2, 0.2), Vector3(-90, 0, 0), 0.0, 0.4)
+			_box(root, Vector3(0.7, 0.08, 0.3), Vector3(0, 0, 0.32), Color(0.9, 0.2, 0.2))
+			_box(root, Vector3(0.08, 0.7, 0.3), Vector3(0, 0, 0.32), Color(0.9, 0.2, 0.2))
+			_cyl(root, 0.18, 0.12, 0.12, Vector3(0, 0, 0.45), Color(0.2, 0.2, 0.2), Vector3(90, 0, 0))
+			var flame: Node3D = _node(root, "Flame", Vector3(0, 0, 0.95))
+			_cyl(flame, 0.0, 0.2, 0.9, Vector3.ZERO, Color(1.0, 0.65, 0.1), Vector3(90, 0, 0), 0.0, 0.5, 2.0)
+			flame.visible = false
+		"balloon":
+			_sph(root, 0.52, Vector3(0, 0.0, 0), col, 0.0, 0.35)
+			_box(root, Vector3(0.5, 0.06, 0.5), Vector3(0, -0.5, 0), Color(0.4, 0.28, 0.15))
+			_box(root, Vector3(0.05, 0.3, 0.05), Vector3(0.0, -0.36, 0), Color(0.3, 0.2, 0.1))
+			_torus(root, 0.42, 0.5, Vector3(0, 0.0, 0), Color(1, 0.9, 0.3), Vector3.ZERO, 0.0, 0.4)
+		"cannon":
+			_box(root, Vector3(0.8, 0.3, 0.7), Vector3(0, -0.32, 0.05), Color(0.6, 0.4, 0.22))
+			_cyl(root, 0.17, 0.22, 1.0, Vector3(0, -0.05, -0.1), col, Vector3(90, 0, 0), 0.7, 0.35)
+			_cyl(root, 0.2, 0.2, 0.1, Vector3(0, -0.05, -0.62), Color(0.15, 0.15, 0.17), Vector3(90, 0, 0), 0.5, 0.4)
+			_cyl(root, 0.17, 0.17, 0.12, Vector3(-0.42, -0.35, 0.05), Color(0.3, 0.2, 0.1), Vector3(0, 0, 90))
+			_cyl(root, 0.17, 0.17, 0.12, Vector3(0.42, -0.35, 0.05), Color(0.3, 0.2, 0.1), Vector3(0, 0, 90))
+		"motor":
+			_box(root, Vector3(0.98, 0.98, 0.5), Vector3(0, 0, 0.24), col, Vector3.ZERO, 0.4, 0.45)
+			_box(root, Vector3(0.5, 0.18, 0.3), Vector3(0, 0.5, 0.3), Color(0.9, 0.25, 0.2))
+			_cyl(root, 0.3, 0.3, 0.1, Vector3(0, 0, -0.06), Color(0.15, 0.15, 0.2), Vector3(90, 0, 0), 0.6, 0.4)
+		"piston":
+			_cyl(root, 0.4, 0.4, 0.9, Vector3(0, 0, 0.05), col, Vector3(90, 0, 0), 0.7, 0.3)
+			_cyl(root, 0.44, 0.44, 0.1, Vector3(0, 0, 0.46), Color(0.25, 0.25, 0.3), Vector3(90, 0, 0), 0.6, 0.4)
+			_box(root, Vector3(0.98, 0.1, 0.1), Vector3(0, 0.0, 0.46), Color(0.9, 0.35, 0.2))
+		"spring":
+			_box(root, Vector3(0.9, 0.9, 0.12), Vector3(0, 0, 0.44), dark)
+			var coil: Node3D = _node(root, "Coil", Vector3(0, 0, 0.44))
+			for i in 6:
+				_torus(coil, 0.34, 0.42, Vector3(0, 0, -0.08 - i * 0.16), col, Vector3(90, 0, 0), 0.6, 0.35)
+		"hinge":
+			_box(root, Vector3(0.98, 0.98, 0.45), Vector3(0, 0, 0.27), col, Vector3.ZERO, 0.3, 0.5)
+			_box(root, Vector3(0.3, 0.9, 0.2), Vector3(0, 0, 0.0), dark)
+		"magnet":
+			_box(root, Vector3(0.9, 0.34, 0.5), Vector3(0, 0.36, 0), col)
+			_box(root, Vector3(0.3, 0.7, 0.5), Vector3(-0.3, -0.0, 0), col)
+			_box(root, Vector3(0.3, 0.7, 0.5), Vector3(0.3, -0.0, 0), col)
+			_box(root, Vector3(0.3, 0.22, 0.5), Vector3(-0.3, -0.4, 0), Color(0.85, 0.88, 0.92), Vector3.ZERO, 0.8, 0.3)
+			_box(root, Vector3(0.3, 0.22, 0.5), Vector3(0.3, -0.4, 0), Color(0.85, 0.88, 0.92), Vector3.ZERO, 0.8, 0.3)
+			var glow: Node3D = _node(root, "Glow", Vector3(0, -0.5, 0))
+			_torus(glow, 0.28, 0.34, Vector3.ZERO, Color(0.3, 0.7, 1.0), Vector3.ZERO, 0.0, 0.3)
+			glow.visible = false
+		_:
+			_box(root, Vector3(0.98, 0.98, 0.98), Vector3.ZERO, col)
+	return root
+
+
+static func _seat_parts(root: Node3D, col: Color, helm: bool) -> void:
+	var dark: Color = shade(col, 0.7)
+	_box(root, Vector3(0.98, 0.45, 0.98), Vector3(0, -0.275, 0), col)
+	var cushion: Color = Color(0.8, 0.2, 0.2) if helm else Color(0.25, 0.55, 0.85)
+	_box(root, Vector3(0.82, 0.12, 0.78), Vector3(0, -0.01, 0.03), cushion)
+	_box(root, Vector3(0.9, 0.75, 0.14), Vector3(0, 0.2, 0.42), dark)
+	if helm:
+		_cyl(root, 0.04, 0.04, 0.5, Vector3(0, 0.1, -0.32), Color(0.3, 0.3, 0.3), Vector3(-30, 0, 0))
+		_torus(root, 0.16, 0.26, Vector3(0, 0.36, -0.4), Color(1.0, 0.8, 0.25), Vector3(60, 0, 0), 0.6, 0.35)
+
+
+## Подвижная "голова" механизма (вращается/выдвигается). Позиция - в системе блока.
+static func make_head_visual(type: String, col: Color) -> Node3D:
+	var root := Node3D.new()
+	root.name = "H_" + type
+	var dark: Color = shade(col, 0.6)
+	match type:
+		"motor":
+			_cyl(root, 0.45, 0.45, 0.14, Vector3(0, 0, -0.43), Color(0.85, 0.85, 0.9), Vector3(90, 0, 0), 0.7, 0.3)
+			_box(root, Vector3(0.22, 0.22, 0.2), Vector3(0.0, 0.3, -0.5), Color(0.95, 0.3, 0.2))
+			_box(root, Vector3(0.22, 0.22, 0.2), Vector3(0.0, -0.3, -0.5), Color(0.2, 0.3, 0.9))
+		"hinge":
+			_cyl(root, 0.15, 0.15, 1.0, Vector3(0, 0, -0.1), dark, Vector3(90, 0, 0), 0.6, 0.4)
+			_cyl(root, 0.4, 0.4, 0.1, Vector3(0, 0, -0.45), Color(0.9, 0.9, 0.95), Vector3(90, 0, 0), 0.6, 0.35)
+			_box(root, Vector3(0.14, 0.7, 0.14), Vector3(0, 0, -0.52), Color(0.95, 0.3, 0.2))
+		"piston":
+			_cyl(root, 0.13, 0.13, 1.3, Vector3(0, 0, 0.0), Color(0.88, 0.9, 0.95), Vector3(90, 0, 0), 0.8, 0.25)
+			_box(root, Vector3(0.9, 0.9, 0.12), Vector3(0, 0, -0.45), dark, Vector3.ZERO, 0.5, 0.4)
+		"spring":
+			_box(root, Vector3(0.9, 0.9, 0.12), Vector3(0, 0, -0.45), dark, Vector3.ZERO, 0.5, 0.4)
+		_:
+			_box(root, Vector3(0.5, 0.5, 0.1), Vector3(0, 0, -0.45), col)
+	return root
+
+
+## Модель для иконки палитры (с лёгким поворотом камеры задаётся снаружи).
+static func make_icon_scene_visual(type: String) -> Node3D:
+	var d: Dictionary = DEFS[type]
+	var col: Color = d["color"]
+	var root := Node3D.new()
+	var v: Node3D = make_visual(type, col)
+	root.add_child(v)
+	if is_joint(type):
+		root.add_child(make_head_visual(type, col))
+	return root
