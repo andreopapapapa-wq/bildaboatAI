@@ -123,11 +123,19 @@ func _setup_environment(theme: int) -> void:
 	env.fog_enabled = true
 	env.fog_light_color = hor
 	env.fog_density = 0.0045
+	env.glow_enabled = true
+	env.glow_intensity = 0.6
+	env.glow_bloom = 0.08
+	env.glow_hdr_threshold = 1.0
 	env_node.environment = env
 	sun.light_color = sun_col
 	sun.light_energy = energy
 	sun.rotation_degrees = sun_rot
-	sun.shadow_enabled = false
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 55.0
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.shadow_bias = 0.05
+	sun.shadow_blur = 1.5
 
 
 # ------------------------------------------------------------------ сохранение
