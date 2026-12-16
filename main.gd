@@ -68,7 +68,10 @@ func _ready() -> void:
 	hud.next_pressed.connect(next_level)
 	hud.undo_pressed.connect(func() -> void: build_world.undo())
 	hud.clear_pressed.connect(func() -> void: build_world.clear_all())
-	hud.jump_pressed.connect(func() -> void: player.jump_requested = true)
+	hud.jump_pressed.connect(func() -> void:
+		player.jump_requested = true
+		if state == "sail" and ship != null:
+			ship.jump())
 	hud.seat_toggled.connect(_on_seat_toggle)
 	hud.sit_pressed.connect(_on_build_sit)
 	hud.quality_pressed.connect(func() -> void:
@@ -598,6 +601,7 @@ func _process(delta: float) -> void:
 		elif ship.char_state == "swim":
 			seat_t = "На корабль"
 		hud.set_seat_text(seat_t)
+		hud.sail_jump_btn.visible = ship.char_state != "seated"
 		cam.target_yaw = ship.heading_yaw()
 		var fpos: Vector3 = ship.swim_pos if ship.char_state == "swim" else c
 		cam.follow(fpos + Vector3(0, 0.8, 0), delta)

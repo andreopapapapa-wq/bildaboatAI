@@ -110,8 +110,8 @@ func tick(delta: float, speed: float = 0.0) -> void:
 	match mode:
 		"swim":
 			hip_y = 0.8
-			al = Vector3(-2.0 + sin(_t * 5.0) * 0.5, 0, -0.2)
-			ar = Vector3(-2.0 - sin(_t * 5.0) * 0.5, 0, 0.2)
+			al = Vector3(2.0 + sin(_t * 5.0) * 0.5, 0, -0.2)
+			ar = Vector3(2.0 - sin(_t * 5.0) * 0.5, 0, 0.2)
 			tl = Vector3(sin(_t * 8.0) * 0.45, 0, 0)
 			tr = Vector3(-sin(_t * 8.0) * 0.45, 0, 0)
 		"sitg":

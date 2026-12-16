@@ -469,7 +469,7 @@ func _walk_step(delta: float) -> void:
 	if not _blocked(walk_pos.x, nz, walk_pos.y):
 		walk_pos.z = nz
 	var g: float = _ground(walk_pos.x, walk_pos.z, walk_pos.y)
-	if g > -1e8 and walk_pos.y <= g + 0.05:
+	if g > -1e8 and walk_pos.y <= g + 0.05 and walk_vy <= 0.0:
 		walk_pos.y = lerpf(walk_pos.y, g, minf(1.0, delta * 20.0))
 		walk_vy = 0.0
 	else:
@@ -716,6 +716,18 @@ func _place_character() -> void:
 		character.set_mode("stand_here")
 
 
+func jump() -> void:
+	if character == null:
+		return
+	if char_state == "standing":
+		var g: float = _ground(walk_pos.x, walk_pos.z, walk_pos.y)
+		if g > -1e8 and walk_pos.y <= g + 0.12:
+			walk_vy = 6.2
+	elif char_state == "swim":
+		swim_vel.y = 6.5
+		swim_pos.y += 0.1
+
+
 func set_seated(v: bool) -> void:
 	if char_state == "swim":
 		board()
@@ -757,7 +769,7 @@ func throw_off() -> void:
 
 
 func _swim_step(delta: float) -> void:
-	var wh: float = Water.height(swim_pos.x, swim_pos.z) - 0.95
+	var wh: float = Water.height(swim_pos.x, swim_pos.z) - 0.5
 	var cur: Vector3 = Vector3.ZERO
 	if current_fn.is_valid():
 		cur = current_fn.call(swim_pos)
@@ -783,6 +795,15 @@ func _char_step(delta: float) -> void:
 	if character == null or helm == null:
 		return
 	var up_y: float = main_body.global_transform.basis.y.y
+	character.visible = true
+	if char_state != "swim":
+		var cp: Vector3 = character.global_position
+		if not (is_finite(cp.x) and is_finite(cp.y) and is_finite(cp.z)):
+			_place_character()
+		elif cp.y < Water.height(cp.x, cp.z) - 1.1:
+			# персонаж оказался глубоко под водой (корабль утонул) - выбрасываем наружу
+			throw_off()
+			swim_pos.y = Water.height(cp.x, cp.z) - 0.5
 	match char_state:
 		"swim":
 			_swim_step(delta)

@@ -33,6 +33,7 @@ var jump_btn: TouchButton
 var rocket_btn: TouchButton
 var fire_btn: TouchButton
 var action_btn: TouchButton
+var sail_jump_btn: TouchButton
 var build_ui: Control
 var sail_ui: Control
 
@@ -465,6 +466,10 @@ func _build_sail_ui() -> void:
 	sail_ui.add_child(rocket_btn)
 	sail_ui.add_child(fire_btn)
 	sail_ui.add_child(action_btn)
+	sail_jump_btn = _action_btn("Прыжок", Color(0.25, 0.55, 0.9), -326, -262, 104)
+	sail_jump_btn.pressed.connect(func() -> void: jump_pressed.emit())
+	sail_jump_btn.visible = false
+	sail_ui.add_child(sail_jump_btn)
 
 
 func _action_btn(text: String, col: Color, x_from_right: float, y_from_bottom: float, sz: float) -> TouchButton:
