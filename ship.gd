@@ -15,6 +15,7 @@ const DRAG_QUAD := 0.035
 const ENGINE_THRUST := 48.0
 const OUTBOARD_THRUST := 40.0
 const ROCKET_THRUST := 95.0
+const JET_THRUST := 62.0
 const ROCKET_FUEL := 3.2
 const BALLOON_LIFT := 14.0
 const BLADE_K := 20.0
@@ -86,6 +87,13 @@ var controls_enabled: bool = true
 var current_fn: Callable = Callable()
 var character: Character
 var seated: bool = true
+var char_state: String = "seated"  # seated | standing | swim
+var swim_pos: Vector3 = Vector3.ZERO
+var swim_vel: Vector3 = Vector3.ZERO
+var swim_dir: Vector2 = Vector2.ZERO
+var swim_cam_yaw: float = 0.0
+var flip_timer: float = 0.0
+var bounds_half_w: float = 30.0
 var _frame: int = 0
 var _box_shape: BoxShape3D
 var _blade_shape: BoxShape3D
@@ -334,6 +342,8 @@ func build(data: Dictionary, xf: Transform3D) -> String:
 				has_rocket = true
 			"cannon":
 				has_cannon = true
+			"tnt", "anchor":
+				has_action = true
 	for jt3 in joints:
 		if (jt3.kind == "motor" or jt3.kind == "piston") and jt3.data.channel() == 2:
 			has_action = true
@@ -453,6 +463,8 @@ func attach_character(ch: Character) -> void:
 		ch.get_parent().remove_child(ch)
 	helm.body.add_child(ch)
 	seated = true
+	char_state = "seated"
+	flip_timer = 0.0
 	_place_character()
 
 
@@ -469,11 +481,96 @@ func _place_character() -> void:
 
 
 func set_seated(v: bool) -> void:
+	if char_state == "swim":
+		board()
+		return
 	seated = v
+	char_state = "seated" if v else "standing"
 	_place_character()
 
 
+func board() -> void:
+	if char_state != "swim" or character == null:
+		return
+	if character.get_parent() != null:
+		character.get_parent().remove_child(character)
+	helm.body.add_child(character)
+	char_state = "seated"
+	seated = true
+	flip_timer = 0.0
+	_place_character()
+
+
+func throw_off() -> void:
+	if character == null or char_state == "swim":
+		return
+	var gp: Vector3 = character.global_position
+	var hb: RigidBody3D = helm.body
+	var v: Vector3 = hb.linear_velocity + hb.angular_velocity.cross(gp - hb.global_position)
+	character.get_parent().remove_child(character)
+	add_child(character)
+	character.global_position = gp
+	character.rotation = Vector3.ZERO
+	swim_pos = gp
+	swim_vel = v * 0.8 + Vector3(0, 3.5, 0)
+	char_state = "swim"
+	seated = false
+	character.set_mode("swim")
+
+
+func _swim_step(delta: float) -> void:
+	var wh: float = Water.height(swim_pos.x, swim_pos.z) - 0.95
+	var cur: Vector3 = Vector3.ZERO
+	if current_fn.is_valid():
+		cur = current_fn.call(swim_pos)
+	var fwd := Vector3(-sin(swim_cam_yaw), 0, -cos(swim_cam_yaw))
+	var right := Vector3(cos(swim_cam_yaw), 0, -sin(swim_cam_yaw))
+	var want: Vector3 = right * swim_dir.x + fwd * (-swim_dir.y)
+	if swim_pos.y > wh + 0.05:
+		swim_vel.y -= 9.8 * delta
+	else:
+		swim_vel.y = 0.0
+		swim_pos.y = lerpf(swim_pos.y, wh, minf(1.0, delta * 8.0))
+		var hv: Vector3 = Vector3(swim_vel.x, 0, swim_vel.z).lerp(cur + want * 3.2, minf(1.0, delta * 1.6))
+		swim_vel.x = hv.x
+		swim_vel.z = hv.z
+	swim_pos += swim_vel * delta
+	swim_pos.x = clampf(swim_pos.x, -bounds_half_w, bounds_half_w)
+	character.global_position = swim_pos
+	if Vector2(swim_vel.x, swim_vel.z).length() > 0.3:
+		character.rotation.y = lerp_angle(character.rotation.y, atan2(-swim_vel.x, -swim_vel.z), minf(1.0, delta * 5.0))
+
+
+func _char_step(delta: float) -> void:
+	if character == null or helm == null:
+		return
+	var up_y: float = main_body.global_transform.basis.y.y
+	match char_state:
+		"swim":
+			_swim_step(delta)
+		"standing":
+			if up_y < 0.72:
+				throw_off()
+		"seated":
+			if up_y < 0.12:
+				flip_timer += delta
+				if flip_timer > 0.5:
+					throw_off()
+			else:
+				flip_timer = 0.0
+
+
+func _flash(pos: Vector3) -> void:
+	var m: MeshInstance3D = BlockDefs._sph(self, 0.6, Vector3.ZERO, Color(1.0, 0.6, 0.15), 0.0, 0.5, 3.0, 10)
+	m.global_position = pos
+	var tw: Tween = create_tween()
+	tw.tween_property(m, "scale", Vector3(5, 5, 5), 0.3)
+	tw.tween_callback(m.queue_free)
+
+
 func cheer() -> void:
+	if char_state == "swim":
+		board()
 	if character != null:
 		character.set_mode("cheer")
 		if not seated:
@@ -522,6 +619,7 @@ func _physics_process(delta: float) -> void:
 	if not built:
 		return
 	_frame += 1
+	_char_step(delta)
 	var thr: float = throttle if (controls_enabled and seated) else 0.0
 	var str_: float = steer if (controls_enabled and seated) else 0.0
 	var boost_on: bool = boost and controls_enabled and seated
@@ -615,6 +713,26 @@ func _physics_process(delta: float) -> void:
 					body.apply_impulse(-dirc * 7.5, wp - xf.origin)
 			"magnet":
 				magnets.append(wp)
+			"jet":
+				var jon: bool = thr > 0.05
+				if jon:
+					f += (bas * Vector3(0, 0, -1)) * (JET_THRUST * thr)
+				if s.flame != null:
+					s.flame.visible = jon
+					if jon:
+						s.flame.scale = Vector3(1, 1, randf_range(0.7, 1.2))
+				if s.spin_node != null:
+					s.spin_node.rotate_object_local(Vector3(0, 0, 1), (30.0 if jon else 4.0) * delta)
+			"anchor":
+				if act_on:
+					f -= wv * 7.0
+			"tnt":
+				if act_on and s.fuel > 0.0:
+					s.fuel = 0.0
+					var boom: Vector3 = (bas * Vector3(0, 0, -1)) * 38.0 + Vector3.UP * 14.0
+					body.apply_impulse(boom, wp - xf.origin)
+					s.vis.visible = false
+					_flash(wp)
 
 		forces[bi] += f
 		torques[bi] += rel.cross(f)

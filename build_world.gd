@@ -50,9 +50,9 @@ func _build_island() -> void:
 	cs.position = Vector3(0, -0.75, 0)
 	island.add_child(cs)
 	add_child(island)
-	BlockDefs._cyl(island, 22.0, 22.5, 1.4, Vector3(0, -0.75, 0), Color(0.8, 0.72, 0.52), Vector3.ZERO, 0.0, 0.95, 0.0, 40)
-	BlockDefs._cyl(island, 21.0, 21.0, 0.05, Vector3(0, -0.03, 0), Color(0.45, 0.75, 0.35), Vector3.ZERO, 0.0, 0.95, 0.0, 40)
-	BlockDefs._cyl(island, 14.0, 14.0, 0.06, Vector3(0, -0.02, 0), Color(0.8, 0.72, 0.52), Vector3.ZERO, 0.0, 0.95, 0.0, 40)
+	BlockDefs._cyl(island, 22.0, 22.5, 1.4, Vector3(0, -0.75, 0), Color(0.95, 0.82, 0.5), Vector3.ZERO, 0.0, 0.95, 0.0, 40)
+	BlockDefs._cyl(island, 21.0, 21.0, 0.05, Vector3(0, -0.03, 0), Color(0.3, 0.78, 0.28), Vector3.ZERO, 0.0, 0.95, 0.0, 40)
+	BlockDefs._cyl(island, 14.0, 14.0, 0.06, Vector3(0, -0.02, 0), Color(0.95, 0.82, 0.5), Vector3.ZERO, 0.0, 0.95, 0.0, 40)
 
 	# Платформа-сетка
 	var plate := StaticBody3D.new()

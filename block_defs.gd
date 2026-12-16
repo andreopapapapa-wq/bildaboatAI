@@ -12,10 +12,10 @@ const CATEGORIES: Array[String] = ["Блоки", "Сиденья", "Движен
 const CHANNEL_NAMES: Array[String] = ["Газ", "Руль", "Кнопка"]
 
 const ORDER: Array[String] = [
-	"wood", "metal", "float", "blade", "rudder",
+	"wood", "metal", "float", "glass", "blade", "rudder", "flag",
 	"seat", "helm",
-	"engine", "outboard", "rocket", "balloon", "cannon",
-	"motor", "piston", "spring", "hinge", "magnet",
+	"engine", "outboard", "jet", "rocket", "balloon", "cannon", "tnt",
+	"motor", "piston", "spring", "hinge", "anchor", "magnet",
 ]
 
 static var DEFS: Dictionary = _make_defs()
@@ -49,6 +49,11 @@ static func _make_defs() -> Dictionary:
 		"spring": _d("Пружина", 3, 0.6, 1.0, Color(0.85, 0.85, 0.3), true, "Пружинит. Прыгай и отскакивай!"),
 		"hinge": _d("Шарнир", 3, 0.5, 1.0, Color(0.95, 0.75, 0.25), true, "Свободно вращается. Для дверей и крыльев."),
 		"magnet": _d("Магнит", 3, 1.5, 0.8, Color(0.85, 0.2, 0.2), false, "Притягивает монеты и железные ящики."),
+		"glass": _d("Стекло", 0, 0.3, 0.9, Color(0.6, 0.85, 1.0, 0.4), false, "Прозрачный блок. Для кабины и красоты."),
+		"flag": _d("Флаг", 0, 0.1, 0.1, Color(0.92, 0.16, 0.22), false, "Украшение. Покрась в любой цвет!"),
+		"jet": _d("Турбина", 2, 2.0, 0.5, Color(0.5, 0.55, 0.65), true, "Сильная тяга на газ. Работает и в воздухе."),
+		"tnt": _d("Динамит", 2, 1.0, 0.8, Color(0.88, 0.14, 0.12), true, "Один взрыв на «Кнопку»: бросает вперёд и вверх."),
+		"anchor": _d("Якорь", 3, 3.0, 0.6, Color(0.3, 0.33, 0.4), false, "Держи «Кнопку» — корабль тормозит."),
 	}
 	for k in ["motor", "piston", "spring", "hinge"]:
 		(d[k] as Dictionary)["joint"] = k
@@ -108,7 +113,10 @@ static func mat(c: Color, metallic: float = 0.0, rough: float = 0.75, emissive: 
 	if _mat_cache.has(key):
 		return _mat_cache[key]
 	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(c.r * 0.86, c.g * 0.86, c.b * 0.86, c.a)
+	var sat: Color = Color.from_hsv(c.h, minf(1.0, c.s * 1.3), c.v, c.a)
+	m.albedo_color = Color(sat.r * 0.97, sat.g * 0.97, sat.b * 0.97, c.a)
+	if c.a < 1.0:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	if textured:
 		m.albedo_texture = bevel_texture()
 		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
@@ -299,6 +307,36 @@ static func make_visual(type: String, col: Color) -> Node3D:
 			var glow: Node3D = _node(root, "Glow", Vector3(0, -0.5, 0))
 			_torus(glow, 0.28, 0.34, Vector3.ZERO, Color(0.3, 0.7, 1.0), Vector3.ZERO, 0.0, 0.3)
 			glow.visible = false
+		"glass":
+			_box(root, Vector3(0.98, 0.98, 0.98), Vector3.ZERO, col, Vector3.ZERO, 0.0, 0.1)
+			_box(root, Vector3(1.0, 0.08, 1.0), Vector3(0, 0.46, 0), Color(0.35, 0.45, 0.55))
+			_box(root, Vector3(1.0, 0.08, 1.0), Vector3(0, -0.46, 0), Color(0.35, 0.45, 0.55))
+		"flag":
+			_cyl(root, 0.03, 0.03, 1.1, Vector3(0, 0.05, 0), Color(0.75, 0.75, 0.78), Vector3.ZERO, 0.6, 0.4, 0.0, 6)
+			_box(root, Vector3(0.6, 0.36, 0.04), Vector3(0.32, 0.38, 0), col)
+			_box(root, Vector3(0.3, 0.08, 0.3), Vector3(0, -0.46, 0), Color(0.4, 0.3, 0.2))
+		"tnt":
+			_box(root, Vector3(0.98, 0.98, 0.98), Vector3.ZERO, col)
+			_box(root, Vector3(1.0, 0.3, 1.0), Vector3.ZERO, Color(0.95, 0.95, 0.95))
+			_cyl(root, 0.03, 0.03, 0.25, Vector3(0, 0.6, 0), Color(0.15, 0.1, 0.05), Vector3.ZERO, 0.0, 0.8, 0.0, 6)
+			_sph(root, 0.07, Vector3(0, 0.75, 0), Color(1, 0.8, 0.2), 0.0, 0.5, 1.5, 6)
+			_cyl(root, 0.0, 0.12, 0.28, Vector3(0, 0.0, -0.58), Color(1, 0.85, 0.2), Vector3(-90, 0, 0), 0.0, 0.5, 0.3)
+		"anchor":
+			_box(root, Vector3(0.14, 0.95, 0.14), Vector3(0, 0, 0), col, Vector3.ZERO, 0.7, 0.4)
+			_box(root, Vector3(0.7, 0.14, 0.14), Vector3(0, 0.25, 0), col, Vector3.ZERO, 0.7, 0.4)
+			_torus(root, 0.05, 0.14, Vector3(0, 0.5, 0), col, Vector3(90, 0, 0), 0.7, 0.4)
+			_box(root, Vector3(0.48, 0.12, 0.12), Vector3(-0.2, -0.4, 0), col, Vector3(0, 0, 30), 0.7, 0.4)
+			_box(root, Vector3(0.48, 0.12, 0.12), Vector3(0.2, -0.4, 0), col, Vector3(0, 0, -30), 0.7, 0.4)
+		"jet":
+			_cyl(root, 0.38, 0.32, 0.95, Vector3.ZERO, col, Vector3(90, 0, 0), 0.7, 0.35)
+			_torus(root, 0.3, 0.42, Vector3(0, 0, -0.5), Color(0.85, 0.85, 0.9), Vector3(90, 0, 0), 0.8, 0.3)
+			_cyl(root, 0.0, 0.12, 0.28, Vector3(0, 0.5, -0.1), Color(1, 0.85, 0.2), Vector3(-90, 0, 0), 0.0, 0.5, 0.3)
+			var jspin: Node3D = _node(root, "Spin", Vector3(0, 0, -0.4))
+			_box(jspin, Vector3(0.6, 0.07, 0.03), Vector3.ZERO, Color(0.2, 0.2, 0.25))
+			_box(jspin, Vector3(0.07, 0.6, 0.03), Vector3.ZERO, Color(0.2, 0.2, 0.25))
+			var jflame: Node3D = _node(root, "Flame", Vector3(0, 0, 1.15))
+			_cyl(jflame, 0.0, 0.3, 1.3, Vector3.ZERO, Color(1.0, 0.55, 0.1), Vector3(90, 0, 0), 0.0, 0.5, 2.0)
+			jflame.visible = false
 		_:
 			_box(root, Vector3(0.98, 0.98, 0.98), Vector3.ZERO, col)
 	return root

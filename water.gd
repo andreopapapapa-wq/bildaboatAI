@@ -11,8 +11,8 @@ shader_type spatial;
 render_mode cull_back, unshaded;
 uniform float time = 0.0;
 uniform float level = 0.0;
-uniform vec4 deep_color : source_color = vec4(0.03, 0.22, 0.4, 1.0);
-uniform vec4 shallow_color : source_color = vec4(0.15, 0.48, 0.6, 1.0);
+uniform vec4 deep_color : source_color = vec4(0.0, 0.32, 0.62, 1.0);
+uniform vec4 shallow_color : source_color = vec4(0.1, 0.68, 0.78, 1.0);
 varying float hgt;
 float wave(vec2 p) {
 	return 0.22 * sin(p.x * 0.35 + time * 1.1) * cos(p.y * 0.27 + time * 0.9)
@@ -34,8 +34,8 @@ render_mode cull_back, specular_schlick_ggx;
 
 uniform float time = 0.0;
 uniform float level = 0.0;
-uniform vec4 deep_color : source_color = vec4(0.03, 0.22, 0.4, 0.9);
-uniform vec4 shallow_color : source_color = vec4(0.15, 0.48, 0.6, 0.8);
+uniform vec4 deep_color : source_color = vec4(0.0, 0.32, 0.62, 0.9);
+uniform vec4 shallow_color : source_color = vec4(0.1, 0.68, 0.78, 0.8);
 uniform vec4 foam_color : source_color = vec4(0.9, 0.97, 1.0, 1.0);
 
 varying vec3 wpos;

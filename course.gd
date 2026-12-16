@@ -67,6 +67,8 @@ func generate(lvl: int) -> void:
 			_build_target(z - seg * 0.5)
 		if _rng.randf() < 0.4 and level >= 2:
 			_build_crate_group(z - seg * 0.3)
+		if _rng.randf() < 0.4:
+			_make_coin(Vector3(_rng.randf_range(-half_w + 3.0, half_w - 3.0), Water.level + 1.3, z - seg * 0.75), 20)
 		z -= seg
 		if z < next_checkpoint:
 			idx += 1
@@ -343,8 +345,11 @@ func _make_coin(pos: Vector3, value: int = 1) -> void:
 	sp.radius = 0.9
 	cs.shape = sp
 	a.add_child(cs)
-	var disc := BlockDefs._cyl(a, 0.45, 0.45, 0.1, Vector3.ZERO, Color(1.0, 0.8, 0.15), Vector3(90, 0, 0), 0.9, 0.3, 0.3, 14)
+	var big: bool = value > 1
+	var disc := BlockDefs._cyl(a, 0.45, 0.45, 0.1, Vector3.ZERO, Color(1.0, 0.45, 0.1) if big else Color(1.0, 0.8, 0.15), Vector3(90, 0, 0), 0.9, 0.3, 0.3, 14)
 	disc.name = "Disc"
+	if big:
+		disc.scale = Vector3(2.4, 2.4, 2.4)
 	a.set_meta("value", value)
 	a.body_entered.connect(_on_coin.bind(a))
 	add_child(a)
@@ -554,7 +559,7 @@ func _on_treasure(body: Node) -> void:
 # ------------------------------------------------------------ вода и динамика
 
 func current_at(p: Vector3) -> Vector3:
-	var v := Vector3.ZERO
+	var v := Vector3(0, 0, -0.9)
 	for c in _currents:
 		if p.z < (c["z0"] as float) and p.z > (c["z1"] as float):
 			v += c["vec"] as Vector3

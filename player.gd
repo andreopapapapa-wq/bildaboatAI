@@ -12,6 +12,9 @@ var move_input: Vector2 = Vector2.ZERO
 var cam_yaw: float = 0.0
 var jump_requested: bool = false
 var active: bool = true
+var sitting: bool = false
+var sit_cell: Vector3i = Vector3i.ZERO
+var has_cell: bool = false
 var _face_yaw: float = 0.0
 
 
