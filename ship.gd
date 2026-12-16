@@ -29,7 +29,20 @@ const SPRING_REST := 0.6
 const MAGNET_RANGE := 11.0
 const CANNON_SPEED := 26.0
 
+const HP := {"wood": 40.0, "metal": 140.0, "float": 28.0, "glass": 14.0, "tnt": 18.0, "helm": 99999.0}
+const HP_DEFAULT := 55.0
+const NONWALK: Array[String] = ["flag", "balloon", "blade", "rudder", "magnet"]
+const MASK_SHADER := """
+shader_type spatial;
+render_mode unshaded, blend_mul, depth_draw_always, cull_back;
+void fragment() {
+	ALBEDO = vec3(1.0);
+}
+"""
+
 class SB:
+	var hp: float = 55.0
+	var shape_node: CollisionShape3D
 	var cell: Vector3i
 	var data: BlockData
 	var type: String = ""
@@ -53,6 +66,7 @@ class SB:
 
 
 class JT:
+	var cell: Vector3i
 	var kind: String = ""
 	var node: Joint3D
 	var base: RigidBody3D
@@ -105,6 +119,19 @@ var has_action: bool = false
 var rocket_fuel_ratio: float = 1.0
 
 signal ball_fired
+signal drowned
+
+var main_bi: int = 0
+var initial_blocks: int = 1
+var grace: float = 1.5
+var swim_time: float = 0.0
+var walk_pos: Vector3 = Vector3.ZERO
+var walk_vy: float = 0.0
+var walk_yaw: float = 0.0
+var char_speed: float = 0.0
+var deck: Dictionary = {}
+var deck_min: float = 0.0
+var _pending_hits: Array = []
 
 
 # ------------------------------------------------------------------ сборка
@@ -300,6 +327,7 @@ func build(data: Dictionary, xf: Transform3D) -> String:
 		jt.base = bb
 		jt.head = hb
 		jt.data = jd
+		jt.cell = jc
 		jt.lpos = lp
 		jt.axis_local = BlockDefs.DIRS[jd.dir]
 		var vis_base: Node3D
@@ -348,12 +376,211 @@ func build(data: Dictionary, xf: Transform3D) -> String:
 		if (jt3.kind == "motor" or jt3.kind == "piston") and jt3.data.channel() == 2:
 			has_action = true
 
+	main_bi = bodies.find(main_body)
+	initial_blocks = maxi(1, sbs.size())
+	_make_water_mask()
+	_rebuild_deck()
 	built = true
 	return ""
 
 
+func _make_water_mask() -> void:
+	var mn := Vector3(1e9, 1e9, 1e9)
+	var mx := Vector3(-1e9, -1e9, -1e9)
+	var any: bool = false
+	for s in sbs:
+		if s.body == main_body:
+			mn = mn.min(s.lpos)
+			mx = mx.max(s.lpos)
+			any = true
+	if not any:
+		return
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = (mx - mn) + Vector3(0.85, 0.85, 0.85)
+	mi.mesh = bm
+	mi.position = (mn + mx) * 0.5
+	var sh := Shader.new()
+	sh.code = MASK_SHADER
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	m.render_priority = -10
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	main_body.add_child(mi)
+
+
+func _rebuild_deck() -> void:
+	deck.clear()
+	deck_min = 1e9
+	for s in sbs:
+		if s.body != main_body or NONWALK.has(s.type):
+			continue
+		var top: float = s.lpos.y + (0.06 if (s.type == "seat" or s.type == "helm") else 0.5)
+		var key := Vector2i(roundi(s.lpos.x), roundi(s.lpos.z))
+		if not deck.has(key):
+			deck[key] = []
+		(deck[key] as Array).append(top)
+		deck_min = minf(deck_min, top)
+
+
+func integrity() -> float:
+	return float(sbs.size()) / float(initial_blocks)
+
+
+func _ground(x: float, z: float, y: float) -> float:
+	var key := Vector2i(roundi(x), roundi(z))
+	if not deck.has(key):
+		return -1e9
+	var best: float = -1e9
+	for t in (deck[key] as Array):
+		var tf: float = t
+		if tf <= y + 1.05 and tf > best:
+			best = tf
+	return best
+
+
+func _blocked(x: float, z: float, y: float) -> bool:
+	var key := Vector2i(roundi(x), roundi(z))
+	if not deck.has(key):
+		return false
+	for t in (deck[key] as Array):
+		var tf: float = t
+		if tf > y + 1.05 and tf - 1.0 < y + 1.6:
+			return true
+	return false
+
+
+func _walk_step(delta: float) -> void:
+	var want := Vector3.ZERO
+	if swim_dir.length() > 0.12:
+		var fwd := Vector3(-sin(swim_cam_yaw), 0, -cos(swim_cam_yaw))
+		var right := Vector3(cos(swim_cam_yaw), 0, -sin(swim_cam_yaw))
+		var wd: Vector3 = right * swim_dir.x + fwd * (-swim_dir.y)
+		var loc: Vector3 = main_body.global_transform.basis.inverse() * wd
+		want = Vector3(loc.x, 0, loc.z)
+		if want.length() > 1.0:
+			want = want.normalized()
+	var spd: float = 3.0
+	var nx: float = walk_pos.x + want.x * spd * delta
+	if not _blocked(nx, walk_pos.z, walk_pos.y):
+		walk_pos.x = nx
+	var nz: float = walk_pos.z + want.z * spd * delta
+	if not _blocked(walk_pos.x, nz, walk_pos.y):
+		walk_pos.z = nz
+	var g: float = _ground(walk_pos.x, walk_pos.z, walk_pos.y)
+	if g > -1e8 and walk_pos.y <= g + 0.05:
+		walk_pos.y = lerpf(walk_pos.y, g, minf(1.0, delta * 20.0))
+		walk_vy = 0.0
+	else:
+		walk_vy -= 18.0 * delta
+		walk_pos.y += walk_vy * delta
+		if g > -1e8 and walk_pos.y < g:
+			walk_pos.y = g
+			walk_vy = 0.0
+	char_speed = want.length() * spd
+	if want.length() > 0.1:
+		walk_yaw = lerp_angle(walk_yaw, atan2(-want.x, -want.z), minf(1.0, delta * 10.0))
+	character.transform = Transform3D(Basis(Vector3.UP, walk_yaw), walk_pos)
+	if walk_pos.y < deck_min - 2.5:
+		throw_off()
+
+
+func _process_hits() -> void:
+	if grace > 0.0:
+		_pending_hits.clear()
+		return
+	for h in _pending_hits:
+		var imp: float = h["imp"]
+		if imp < 6.0:
+			continue
+		var body: RigidBody3D = h["body"]
+		if not is_instance_valid(body):
+			continue
+		var pos: Vector3 = h["pos"]
+		var dmg: float = (imp - 5.0) * 2.2
+		var xf: Transform3D = body.global_transform
+		var broken: Array[SB] = []
+		for s in sbs:
+			if s.body != body:
+				continue
+			var d: float = (xf * s.lpos).distance_to(pos)
+			if d < 2.2:
+				s.hp -= dmg * (1.0 - d / 2.6)
+				if s.hp <= 0.0:
+					broken.append(s)
+		var col: Object = h["col"]
+		if is_instance_valid(col) and col is Node and (col as Node).has_meta("hp"):
+			var ohp: float = float((col as Node).get_meta("hp")) - dmg * 0.9 - float(broken.size()) * 15.0
+			if ohp <= 0.0:
+				_flash(pos)
+				(col as Node).queue_free()
+			else:
+				(col as Node).set_meta("hp", ohp)
+		for b in broken:
+			_break_block(b)
+	_pending_hits.clear()
+
+
+func _break_block(s: SB) -> void:
+	if not sbs.has(s):
+		return
+	sbs.erase(s)
+	var body: RigidBody3D = s.body
+	var wp: Vector3 = body.global_transform * s.lpos
+	var col: Color = s.data.display_color()
+	if is_instance_valid(s.shape_node):
+		s.shape_node.queue_free()
+	if is_instance_valid(s.vis):
+		s.vis.queue_free()
+	for j in joints.duplicate():
+		if j.cell == s.cell:
+			if is_instance_valid(j.node):
+				j.node.queue_free()
+			joints.erase(j)
+	var list: Array = []
+	for o in sbs:
+		if o.body == body:
+			list.append(o)
+	if not list.is_empty():
+		_finalize_body(body, list)
+	var tm: float = 0.0
+	var cm: Vector3 = Vector3.ZERO
+	for o2 in sbs:
+		tm += o2.mass
+		cm += o2.lpos * o2.mass
+	total_mass = maxf(tm, 0.1)
+	com_local = cm / total_mass
+	_rebuild_deck()
+	_debris(wp, col, body)
+
+
+func _debris(pos: Vector3, col: Color, body: RigidBody3D) -> void:
+	for i in 3:
+		var rb := RigidBody3D.new()
+		rb.collision_layer = 0
+		rb.collision_mask = 2
+		rb.mass = 0.2
+		var cs := CollisionShape3D.new()
+		var bs := BoxShape3D.new()
+		bs.size = Vector3(0.3, 0.3, 0.3)
+		cs.shape = bs
+		rb.add_child(cs)
+		BlockDefs._box(rb, Vector3(0.3, 0.3, 0.3), Vector3.ZERO, col)
+		add_child(rb)
+		rb.global_position = pos + Vector3(randf_range(-0.3, 0.3), randf_range(0.0, 0.3), randf_range(-0.3, 0.3))
+		rb.linear_velocity = body.linear_velocity + Vector3(randf_range(-3, 3), randf_range(2, 5), randf_range(-3, 3))
+		var t := Timer.new()
+		t.wait_time = 2.5
+		t.one_shot = true
+		t.autostart = true
+		t.timeout.connect(rb.queue_free)
+		rb.add_child(t)
+
+
 func _new_body() -> RigidBody3D:
-	var b := RigidBody3D.new()
+	var b := ShipBody.new()
+	b.hit.connect(func(pos: Vector3, imp: float, col: Object) -> void: _pending_hits.append({"pos": pos, "imp": imp, "col": col, "body": b}))
 	b.collision_layer = 1
 	b.collision_mask = 2
 	b.can_sleep = false
@@ -376,6 +603,7 @@ func _make_block(c: Vector3i, bd: BlockData, body: RigidBody3D) -> SB:
 	s.lbasis = BlockDefs.basis_for_dir(bd.dir)
 	s.fwd_local = BlockDefs.DIRS[bd.dir]
 	s.mass = def["mass"]
+	s.hp = HP.get(bd.type, HP_DEFAULT)
 	s.vol = def["vol"]
 	s.dragf = minf(s.vol, 1.0)
 	var cs := CollisionShape3D.new()
@@ -388,6 +616,7 @@ func _make_block(c: Vector3i, bd: BlockData, body: RigidBody3D) -> SB:
 			cs.shape = _box_shape
 	cs.transform = Transform3D(s.lbasis, s.lpos)
 	body.add_child(cs)
+	s.shape_node = cs
 	var v: Node3D = BlockDefs.make_visual(bd.type, bd.display_color())
 	v.transform = Transform3D(s.lbasis, s.lpos)
 	body.add_child(v)
@@ -472,6 +701,13 @@ func _place_character() -> void:
 	if character == null or helm == null:
 		return
 	var seat_xf := Transform3D(helm.lbasis, helm.lpos)
+	if not seated:
+		walk_pos = Vector3(helm.lpos.x, helm.lpos.y + 0.06, helm.lpos.z)
+		walk_vy = 0.0
+		char_speed = 0.0
+		character.set_mode("ground")
+		character.transform = Transform3D(Basis(Vector3.UP, walk_yaw), walk_pos)
+		return
 	if seated:
 		character.transform = seat_xf * Transform3D(Basis.IDENTITY, Vector3(0, -0.33, 0.1))
 		character.set_mode("sit")
@@ -512,6 +748,8 @@ func throw_off() -> void:
 	character.global_position = gp
 	character.rotation = Vector3.ZERO
 	swim_pos = gp
+	swim_time = 0.0
+	char_speed = 0.0
 	swim_vel = v * 0.8 + Vector3(0, 3.5, 0)
 	char_state = "swim"
 	seated = false
@@ -548,7 +786,12 @@ func _char_step(delta: float) -> void:
 	match char_state:
 		"swim":
 			_swim_step(delta)
+			swim_time += delta
+			if swim_time > 25.0:
+				swim_time = 0.0
+				drowned.emit()
 		"standing":
+			_walk_step(delta)
 			if up_y < 0.72:
 				throw_off()
 		"seated":
@@ -619,7 +862,11 @@ func _physics_process(delta: float) -> void:
 	if not built:
 		return
 	_frame += 1
+	if grace > 0.0:
+		grace -= delta
+	_process_hits()
 	_char_step(delta)
+	var to_break: Array[SB] = []
 	var thr: float = throttle if (controls_enabled and seated) else 0.0
 	var str_: float = steer if (controls_enabled and seated) else 0.0
 	var boost_on: bool = boost and controls_enabled and seated
@@ -653,6 +900,10 @@ func _physics_process(delta: float) -> void:
 		var depth: float = Water.height(wp.x, wp.z) - wp.y
 		var sub: float = clampf(depth + 0.5, 0.0, 1.0)
 		s.sub = sub
+		if depth > 2.2 and s.hp < 9000.0:
+			s.hp -= 7.0 * delta
+			if s.hp <= 0.0:
+				to_break.append(s)
 		var f: Vector3 = Vector3.ZERO
 		if sub > 0.0:
 			f += Vector3.UP * (G * s.vol * sub)
@@ -737,7 +988,14 @@ func _physics_process(delta: float) -> void:
 		forces[bi] += f
 		torques[bi] += rel.cross(f)
 
-	# Магниты: притягивают монеты и железные ящики
+	for tb in to_break:
+		_break_block(tb)
+	# Помощь в рулении: держит курс и охотно поворачивает
+	if controls_enabled and seated and main_body.global_transform.basis.y.y > 0.5:
+		var spd_f: float = 0.4 + 0.6 * clampf(speed() / 3.0, 0.0, 1.0)
+		var tq: float = (-str_ * 2.4 - main_body.angular_velocity.y * 2.0) * main_body.inertia.y * spd_f
+		torques[main_bi] += Vector3(0, tq, 0)
+	# Магниты: притягивают железные ящики
 	if not magnets.is_empty():
 		_magnet_step(magnets, delta, forces, torques, coms)
 	for s2 in sbs:

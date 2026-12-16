@@ -41,6 +41,7 @@ var blocks_label: Label
 var info_label: Label
 var sail_coins_label: Label
 var speed_label: Label
+var integrity_label: Label
 var progress: ProgressBar
 var toast_label: Label
 var seat_btn: Button
@@ -140,7 +141,7 @@ func _build_build_ui() -> void:
 	var tlv := VBoxContainer.new()
 	tl.add_child(tlv)
 	coins_label = Label.new()
-	coins_label.text = "Монеты: 0"
+	coins_label.text = "Остров: 1"
 	tlv.add_child(coins_label)
 	blocks_label = Label.new()
 	blocks_label.text = "Блоков: 0"
@@ -445,6 +446,9 @@ func _build_sail_ui() -> void:
 	speed_label = Label.new()
 	speed_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	right.add_child(speed_label)
+	integrity_label = Label.new()
+	integrity_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	right.add_child(integrity_label)
 
 	seat_btn = _mk_button("Встать", 150, 56)
 	seat_btn.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
@@ -535,11 +539,11 @@ func hide_win() -> void:
 
 
 func set_coins(n: int) -> void:
-	coins_label.text = "Монеты: %d" % n
+	coins_label.text = "Остров: %d" % n
 
 
 func set_run_coins(n: int, total: int) -> void:
-	sail_coins_label.text = "Монеты: %d" % n
+	sail_coins_label.text = "Остров: %d" % n
 
 
 func set_blocks(n: int, mx: int) -> void:
@@ -568,3 +572,7 @@ func set_seat_text(t: String) -> void:
 func set_quality_text(name: String) -> void:
 	for b in quality_btns:
 		b.text = "Графика: " + name
+
+
+func set_integrity(p: float) -> void:
+	integrity_label.text = "Прочность: %d%%" % int(p * 100.0)

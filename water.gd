@@ -25,6 +25,7 @@ void vertex() {
 }
 void fragment() {
 	ALBEDO = mix(deep_color.rgb, shallow_color.rgb, clamp(hgt * 2.5 + 0.5, 0.0, 1.0));
+	ALPHA = 0.999;
 }
 """
 

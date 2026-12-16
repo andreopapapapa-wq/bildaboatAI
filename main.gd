@@ -13,6 +13,7 @@ var tool: int = HUD.Tool.PLACE
 var current_type: String = "wood"
 var current_color: Color = Color(0, 0, 0, 0)
 var run_coins: int = 0
+var targets_hit: int = 0
 var quality: int = 0
 var cur_theme: int = 0
 const QUALITY_NAMES: Array[String] = ["Низкая", "Средняя", "Высокая"]
@@ -80,7 +81,7 @@ func _ready() -> void:
 	build_world.changed.connect(_on_build_changed)
 	_load_game()
 	apply_quality()
-	hud.set_coins(coins)
+	hud.set_coins(level)
 	_on_build_changed()
 	_save_timer = 0.0
 
@@ -425,13 +426,17 @@ func _begin_run(lvl: int) -> void:
 	ship = shp
 	level = lvl
 	run_coins = 0
+	targets_hit = 0
 	_sunk_timer = 0.0
+	ship.drowned.connect(_on_drowned)
 	ship.current_fn = course.current_at
 	ship.bounds_half_w = course.half_w + 4.0
-	course.coin_collected.connect(_on_coin)
 	course.treasure_reached.connect(_on_treasure)
 	course.checkpoint_reached.connect(func(i: int) -> void: hud.toast("Чекпоинт %d! Здесь ты начнёшь, если разобьёшься" % i))
-	course.target_hit.connect(func() -> void: hud.toast("В цель! +5 монет"))
+	course.target_hit.connect(func() -> void:
+		targets_hit += 1
+		hud.set_run_coins(targets_hit, 0)
+		hud.toast("В цель!"))
 	ship.attach_character(player.visual)
 	remove_child(player)
 	remove_child(build_world)
@@ -439,7 +444,8 @@ func _begin_run(lvl: int) -> void:
 	state = "sail"
 	hud.show_sail()
 	hud.set_sail_buttons(ship.has_rocket, ship.has_cannon, ship.has_action)
-	hud.set_run_coins(0, course.coin_total)
+	hud.set_run_coins(0, 0)
+	hud.set_coins(lvl)
 	hud.toast("Остров %d: плыви к сокровищу по -Z! Длина: %d м" % [lvl, int(course.length)], 3.2)
 	cam.auto_follow_yaw = true
 	cam.distance = 15.0
@@ -494,6 +500,7 @@ func reset_to_checkpoint() -> void:
 		return
 	shp.current_fn = course.current_at
 	shp.bounds_half_w = course.half_w + 4.0
+	shp.drowned.connect(_on_drowned)
 	shp.attach_character(ch)
 	old.queue_free()
 	ship = shp
@@ -532,24 +539,21 @@ func _on_seat_toggle() -> void:
 	ship.set_seated(ship.char_state != "seated")
 
 
-func _on_coin(v: int) -> void:
-	run_coins += v
-	hud.set_run_coins(run_coins, course.coin_total if course != null else 0)
+func _on_drowned() -> void:
+	hud.toast("Утонул! Возвращаю на чекпоинт")
+	reset_to_checkpoint.call_deferred()
 
 
 func _on_treasure() -> void:
 	if state != "sail":
 		return
 	state = "won"
-	var bonus: int = 25 * level
-	coins += run_coins + bonus
 	if level >= max_level:
 		max_level = level + 1
 	save_game()
-	hud.set_coins(coins)
 	ship.controls_enabled = false
 	ship.cheer()
-	hud.show_win("Сокровище найдено!", "Монеты по пути: %d\nБонус за остров %d: %d\nВсего монет: %d" % [run_coins, level, bonus, coins])
+	hud.show_win("Сокровище найдено!", "Остров %d пройден!\nСбито целей: %d\nПрочность корабля: %d%%" % [level, targets_hit, int(ship.integrity() * 100.0)])
 
 
 # ------------------------------------------------------------------ кадр
@@ -600,8 +604,9 @@ func _process(delta: float) -> void:
 		Water.update_mesh(water_mi, cam.focus)
 		hud.set_progress(-c.z, course.length + 22.0)
 		hud.set_speed(ship.speed())
+		hud.set_integrity(ship.integrity())
 		if ship.character != null:
-			ship.character.tick(delta, 0.0)
+			ship.character.tick(delta, ship.char_speed)
 		# утонул / улетел
 		if state == "sail":
 			if c.y < -17.0 or c.y > 150.0:

@@ -27,6 +27,8 @@ var _movers: Array = []
 var _crates: Array[RigidBody3D] = []
 var _flags: Array = []
 var _time: float = 0.0
+var _geysers: Array = []
+var _ufos: Array = []
 var _font: FontFile
 
 
@@ -49,9 +51,9 @@ func generate(lvl: int) -> void:
 	var z: float = -45.0
 	var kinds: Array[String] = ["rocks", "gate"]
 	if lvl >= 2:
-		kinds += ["sweeper", "current", "arch"]
+		kinds += ["sweeper", "current", "arch", "geyser"]
 	if lvl >= 3:
-		kinds += ["whirl", "ice"]
+		kinds += ["whirl", "ice", "ufo"]
 	var last: String = ""
 	var next_checkpoint: float = -140.0
 	var idx: int = 0
@@ -62,13 +64,10 @@ func generate(lvl: int) -> void:
 		last = kind
 		var seg: float = _rng.randf_range(46.0, 68.0)
 		_build_section(kind, z, seg)
-		_build_coin_line(z, seg, kind)
 		if _rng.randf() < 0.5:
 			_build_target(z - seg * 0.5)
 		if _rng.randf() < 0.4 and level >= 2:
 			_build_crate_group(z - seg * 0.3)
-		if _rng.randf() < 0.4:
-			_make_coin(Vector3(_rng.randf_range(-half_w + 3.0, half_w - 3.0), Water.level + 1.3, z - seg * 0.75), 20)
 		z -= seg
 		if z < next_checkpoint:
 			idx += 1
@@ -108,16 +107,18 @@ func _rock(pos: Vector3, r: float, h: float) -> void:
 	cs.shape = cyl
 	cs.position = Vector3(0, (h - 6.0) * 0.5, 0)
 	sb.add_child(cs)
+	sb.set_meta("hp", 70.0)
 	var col := Color(0.45, 0.47, 0.52).lerp(Color(0.35, 0.4, 0.3), _rng.randf() * 0.5)
 	BlockDefs._cyl(sb, r * 0.55, r, h + 6.0, Vector3(0, (h - 6.0) * 0.5, 0), col, Vector3.ZERO, 0.0, 0.95, 0.0, 7)
 	add_child(sb)
 
 
-func _wall_mesh_span(x0: float, x1: float, z: float, thick: float, height: float, col: Color) -> void:
+func _wall_mesh_span(x0: float, x1: float, z: float, thick: float, height: float, col: Color, hp: float = 150.0) -> void:
 	var w: float = absf(x1 - x0)
 	if w < 0.1:
 		return
-	_static_box(Vector3(w, height + 4.0, thick), Vector3((x0 + x1) * 0.5, Water.level + height * 0.5 - 2.0, z), col)
+	var wb: StaticBody3D = _static_box(Vector3(w, height + 4.0, thick), Vector3((x0 + x1) * 0.5, Water.level + height * 0.5 - 2.0, z), col)
+	wb.set_meta("hp", hp)
 
 
 # ------------------------------------------------------------ границы и старт
@@ -223,7 +224,6 @@ func _build_section(kind: String, z0: float, seg: float) -> void:
 			_wall_mesh_span(gx + gap * 0.5, half_w + 2.0, zc, 2.0, 3.2, wc)
 			for sx in [-1.0, 1.0]:
 				BlockDefs._cyl(self, 0.35, 0.35, 4.0, Vector3(gx + sx * gap * 0.5, Water.level + 1.4, zc), Color(1, 0.4, 0.15), Vector3.ZERO, 0.0, 0.5, 0.0, 8)
-			_coin_arc(gx, zc, 5)
 		"arch":
 			var gap2: float = maxf(7.5, 11.0 - level * 0.5)
 			var wc2 := Color(0.5, 0.5, 0.58)
@@ -264,7 +264,7 @@ func _build_section(kind: String, z0: float, seg: float) -> void:
 			var dir: float = 1.0 if _rng.randf() < 0.5 else -1.0
 			_movers.append({"node": bar, "type": "spin", "speed": (0.55 + 0.1 * level) * dir, "phase": _rng.randf() * TAU})
 		"current":
-			var vec := Vector3(_rng.randf_range(-1.0, 1.0), 0, _rng.randf_range(-0.3, 0.3)).normalized() * minf(3.0 + level, 7.0)
+			var vec := Vector3(_rng.randf_range(-1.0, 1.0), 0, _rng.randf_range(-0.3, 0.3)).normalized() * minf(2.0 + level * 0.5, 4.5)
 			_currents.append({"z0": z0, "z1": z0 - seg, "vec": vec})
 			_current_visual(z0, seg, vec)
 			for i in 3:
@@ -275,6 +275,27 @@ func _build_section(kind: String, z0: float, seg: float) -> void:
 			_whirls.append({"c": Vector3(cx, 0, zc), "r": 11.0})
 			_whirl_visual(Vector3(cx, Water.level + 0.08, zc), 11.0)
 			_rock(Vector3(cx, 0, zc), 1.8, 2.4)
+		"geyser":
+			for i in 3:
+				var gx3: float = _rng.randf_range(-half_w + 4.0, half_w - 4.0)
+				var gz3: float = z0 - 10.0 - i * (seg - 16.0) * 0.5
+				var col_m := MeshInstance3D.new()
+				var cm := CylinderMesh.new()
+				cm.top_radius = 1.6
+				cm.bottom_radius = 2.2
+				cm.height = 12.0
+				cm.radial_segments = 10
+				col_m.mesh = cm
+				col_m.material_override = BlockDefs.mat(Color(0.85, 0.95, 1.0, 0.45), 0.0, 0.3, 0.6)
+				col_m.position = Vector3(gx3, Water.level + 6.0, gz3)
+				col_m.visible = false
+				add_child(col_m)
+				var ring := BlockDefs._torus(self, 2.4, 2.9, Vector3(gx3, Water.level + 0.1, gz3), Color(1, 1, 1))
+				ring.scale = Vector3(1, 0.1, 1)
+				_geysers.append({"pos": Vector3(gx3, Water.level, gz3), "col": col_m, "ring": ring, "phase": _rng.randf() * 4.5})
+		"ufo":
+			var ux: float = _rng.randf_range(-half_w * 0.4, half_w * 0.4)
+			_build_ufo(Vector3(ux, Water.level + 20.0, zc))
 		"ice":
 			for i in 3:
 				var ice := AnimatableBody3D.new()
@@ -289,9 +310,47 @@ func _build_section(kind: String, z0: float, seg: float) -> void:
 				ibs.size = sz
 				ics.shape = ibs
 				ice.add_child(ics)
+				ice.set_meta("hp", 90.0)
 				BlockDefs._box(ice, sz, Vector3.ZERO, Color(0.8, 0.93, 1.0), Vector3(0, 20, 0), 0.0, 0.2)
 				add_child(ice)
 				_movers.append({"node": ice, "type": "slide", "amp": half_w - 3.0, "speed": 0.5 + 0.12 * i + level * 0.03, "phase": _rng.randf() * TAU, "base": Vector3(0, Water.level + 0.3, zi)})
+
+
+func _build_ufo(pos: Vector3) -> void:
+	var ufo := Node3D.new()
+	ufo.position = pos
+	add_child(ufo)
+	BlockDefs._cyl(ufo, 3.6, 3.6, 0.5, Vector3.ZERO, Color(0.6, 0.65, 0.75), Vector3.ZERO, 0.8, 0.3, 0.0, 16)
+	BlockDefs._cyl(ufo, 1.4, 3.6, 0.7, Vector3(0, 0.55, 0), Color(0.45, 0.5, 0.62), Vector3.ZERO, 0.8, 0.3, 0.0, 16)
+	BlockDefs._sph(ufo, 1.4, Vector3(0, 1.2, 0), Color(0.4, 0.9, 0.8, 0.6), 0.0, 0.1, 0.4, 12)
+	for i in 8:
+		var a: float = float(i) / 8.0 * TAU
+		BlockDefs._sph(ufo, 0.2, Vector3(cos(a) * 3.2, -0.15, sin(a) * 3.2), Color(1, 0.9, 0.3), 0.0, 0.4, 1.5, 6)
+	var beam := MeshInstance3D.new()
+	var bm := CylinderMesh.new()
+	bm.top_radius = 1.5
+	bm.bottom_radius = 8.0
+	bm.height = 20.0
+	bm.radial_segments = 16
+	beam.mesh = bm
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled;
+uniform float strength = 0.25;
+void fragment() {
+	float f = pow(1.0 - clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0), 1.2);
+	ALBEDO = vec3(0.4, 1.0, 0.55);
+	ALPHA = clamp((0.1 + f * 0.5) * strength, 0.0, 0.8);
+}
+"""
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	beam.material_override = m
+	beam.position = Vector3(0, -10.2, 0)
+	ufo.add_child(beam)
+	_label("НЛО!", pos + Vector3(0, 6.0, 0), 6.0, Color(0.5, 1, 0.6))
+	_ufos.append({"node": ufo, "pos": pos, "state": "idle", "t": 0.0, "cool": 0.0, "mat": m, "phase": _rng.randf() * TAU})
 
 
 func _current_visual(z0: float, seg: float, vec: Vector3) -> void:
@@ -409,8 +468,6 @@ func _on_target(body: Node, a: Area3D) -> void:
 	var p: Vector3 = a.global_position
 	a.queue_free()
 	body.queue_free()
-	for i in 5:
-		_make_coin(p + Vector3(_rng.randf_range(-1.5, 1.5), _rng.randf_range(0.0, 1.0), _rng.randf_range(-1.5, 1.5)))
 	target_hit.emit()
 
 
@@ -544,9 +601,6 @@ void fragment() {
 	a.add_child(tcs)
 	a.body_entered.connect(_on_treasure)
 	add_child(a)
-	# баррикада дальше, чтобы не улетать
-	for i in 5:
-		_make_coin(Vector3(sin(float(i)) * 3.0, y0 + 2.0, zt + 14.0 - i * 2.0))
 
 
 func _on_treasure(body: Node) -> void:
@@ -559,7 +613,7 @@ func _on_treasure(body: Node) -> void:
 # ------------------------------------------------------------ вода и динамика
 
 func current_at(p: Vector3) -> Vector3:
-	var v := Vector3(0, 0, -0.9)
+	var v := Vector3(0, 0, -0.35)
 	for c in _currents:
 		if p.z < (c["z0"] as float) and p.z > (c["z1"] as float):
 			v += c["vec"] as Vector3
@@ -591,6 +645,7 @@ func _physics_process(delta: float) -> void:
 				node.position = Vector3(b.x + sin(_time * (m["speed"] as float) + (m["phase"] as float)) * (m["amp"] as float), b.y, b.z)
 			"visual_spin":
 				node.rotation.y -= delta * (m["speed"] as float)
+	_physics_extras(delta)
 	# Ящики плавают
 	for rb in _crates:
 		if not is_instance_valid(rb):
@@ -599,3 +654,60 @@ func _physics_process(delta: float) -> void:
 		var sub: float = clampf(depth + 0.8, 0.0, 1.6)
 		rb.apply_central_force(Vector3.UP * (9.8 * rb.mass * sub * 1.25))
 		rb.apply_central_force(current_at(rb.global_position) * 2.0)
+
+
+func _physics_extras(delta: float) -> void:
+	if _geysers.is_empty() and _ufos.is_empty():
+		return
+	var bodies: Array = get_tree().get_nodes_in_group("shipbody")
+	for g in _geysers:
+		var t: float = fmod(_time + (g["phase"] as float), 4.5)
+		var on: bool = t < 1.3
+		(g["col"] as MeshInstance3D).visible = on
+		var gp: Vector3 = g["pos"]
+		if on:
+			for b in bodies:
+				var rb: RigidBody3D = b as RigidBody3D
+				var d: float = Vector2(rb.global_position.x - gp.x, rb.global_position.z - gp.z).length()
+				if d < 3.2 and rb.global_position.y < gp.y + 7.0:
+					rb.apply_central_force(Vector3.UP * rb.mass * 32.0)
+	for u in _ufos:
+		var node: Node3D = u["node"]
+		var up: Vector3 = u["pos"]
+		node.position.y = up.y + sin(_time * 1.5 + (u["phase"] as float)) * 0.4
+		node.rotation.y += delta * 0.8
+		var mat: ShaderMaterial = u["mat"]
+		u["cool"] = maxf(0.0, (u["cool"] as float) - delta)
+		var near: Array = []
+		for b2 in bodies:
+			var rb2: RigidBody3D = b2 as RigidBody3D
+			var d2: float = Vector2(rb2.global_position.x - up.x, rb2.global_position.z - up.z).length()
+			if d2 < 9.0 and rb2.global_position.y < up.y:
+				near.append(rb2)
+		match u["state"] as String:
+			"idle":
+				mat.set_shader_parameter("strength", 0.25)
+				if not near.is_empty() and (u["cool"] as float) <= 0.0:
+					u["state"] = "lift"
+					u["t"] = 0.0
+			"lift":
+				mat.set_shader_parameter("strength", 1.0)
+				u["t"] = (u["t"] as float) + delta
+				for b3 in near:
+					var rb3: RigidBody3D = b3 as RigidBody3D
+					var m: float = rb3.mass
+					var target_y: float = up.y - 5.0
+					var fy: float = m * 9.8 + m * (2.2 * (target_y - rb3.global_position.y) - 1.8 * rb3.linear_velocity.y)
+					var pull := Vector3(up.x - rb3.global_position.x, 0, up.z - rb3.global_position.z) * m * 1.6
+					rb3.apply_central_force(Vector3(pull.x, fy, pull.z))
+					rb3.apply_torque(Vector3(0, m * 3.0, 0))
+				if (u["t"] as float) > 3.2 or near.is_empty():
+					u["state"] = "throw"
+			"throw":
+				for b4 in bodies:
+					var rb4: RigidBody3D = b4 as RigidBody3D
+					var d4: float = Vector2(rb4.global_position.x - up.x, rb4.global_position.z - up.z).length()
+					if d4 < 12.0:
+						rb4.apply_central_impulse(Vector3(randf_range(-0.3, 0.3), 0.55, 1.0).normalized() * rb4.mass * 20.0)
+				u["state"] = "idle"
+				u["cool"] = 6.0
