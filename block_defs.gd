@@ -72,18 +72,52 @@ static func basis_for_dir(d: int) -> Basis:
 
 # ---------------------------------------------------------------- материалы
 
-static func mat(c: Color, metallic: float = 0.0, rough: float = 0.75, emissive: float = 0.0) -> StandardMaterial3D:
-	var key: String = "%s_%.1f_%.1f_%.1f" % [c.to_html(true), metallic, rough, emissive]
+static var _bevel: ImageTexture
+
+
+static func bevel_texture() -> ImageTexture:
+	if _bevel != null:
+		return _bevel
+	var n: int = 64
+	var img := Image.create(n, n, true, Image.FORMAT_RGBA8)
+	for y in n:
+		for x in n:
+			var e: int = mini(mini(x, y), mini(n - 1 - x, n - 1 - y))
+			var v: float = 1.0
+			if e < 5:
+				var lit: bool = (x < 5 and x <= y) or (y < 5 and y <= x)
+				v = 1.12 if lit else 0.74
+				if e == 0:
+					v *= 0.82
+			else:
+				var dx: float = x - 31.5
+				var dy: float = y - 31.5
+				var d: float = sqrt(dx * dx + dy * dy)
+				if d > 13.0 and d < 15.0:
+					v = 0.9
+				elif d <= 13.0:
+					v = 1.05
+			img.set_pixel(x, y, Color(v, v, v, 1.0))
+	img.generate_mipmaps()
+	_bevel = ImageTexture.create_from_image(img)
+	return _bevel
+
+
+static func mat(c: Color, metallic: float = 0.0, rough: float = 0.75, emissive: float = 0.0, textured: bool = false) -> StandardMaterial3D:
+	var key: String = "%s_%.1f_%.1f_%.1f_%s" % [c.to_html(true), metallic, rough, emissive, textured]
 	if _mat_cache.has(key):
 		return _mat_cache[key]
 	var m := StandardMaterial3D.new()
-	m.albedo_color = c
+	m.albedo_color = Color(c.r * 0.86, c.g * 0.86, c.b * 0.86, c.a)
+	if textured:
+		m.albedo_texture = bevel_texture()
+		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	m.metallic = metallic
 	m.roughness = rough
 	if emissive > 0.0:
 		m.emission_enabled = true
 		m.emission = c
-		m.emission_energy_multiplier = emissive
+		m.emission_energy_multiplier = emissive * 0.5
 	_mat_cache[key] = m
 	return m
 
@@ -110,7 +144,10 @@ static func _put(parent: Node3D, mesh: Mesh, pos: Vector3, col: Color, rot_deg: 
 
 
 static func _box(parent: Node3D, size: Vector3, pos: Vector3, col: Color, rot_deg: Vector3 = Vector3.ZERO, metallic: float = 0.0, rough: float = 0.75, emissive: float = 0.0) -> MeshInstance3D:
-	return _put(parent, _box_mesh(size), pos, col, rot_deg, metallic, rough, emissive)
+	var mi: MeshInstance3D = _put(parent, _box_mesh(size), pos, col, rot_deg, metallic, rough, emissive)
+	if minf(size.x, minf(size.y, size.z)) >= 0.3:
+		mi.material_override = mat(col, metallic, rough, emissive, true)
+	return mi
 
 
 static func _cyl(parent: Node3D, r_top: float, r_bot: float, h: float, pos: Vector3, col: Color, rot_deg: Vector3 = Vector3.ZERO, metallic: float = 0.0, rough: float = 0.75, emissive: float = 0.0, seg: int = 12) -> MeshInstance3D:

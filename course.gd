@@ -186,6 +186,7 @@ func _label(text: String, pos: Vector3, size: float = 8.0, col: Color = Color(1,
 	l.outline_modulate = Color(0.1, 0.1, 0.15)
 	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	l.no_depth_test = false
+	l.visibility_range_end = 140.0
 	l.position = pos
 	add_child(l)
 
@@ -342,7 +343,7 @@ func _make_coin(pos: Vector3, value: int = 1) -> void:
 	sp.radius = 0.9
 	cs.shape = sp
 	a.add_child(cs)
-	var disc := BlockDefs._cyl(a, 0.45, 0.45, 0.1, Vector3.ZERO, Color(1.0, 0.8, 0.15), Vector3(90, 0, 0), 0.9, 0.25, 0.6, 14)
+	var disc := BlockDefs._cyl(a, 0.45, 0.45, 0.1, Vector3.ZERO, Color(1.0, 0.8, 0.15), Vector3(90, 0, 0), 0.9, 0.3, 0.3, 14)
 	disc.name = "Disc"
 	a.set_meta("value", value)
 	a.body_entered.connect(_on_coin.bind(a))

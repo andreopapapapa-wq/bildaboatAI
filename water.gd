@@ -4,6 +4,29 @@ extends RefCounted
 
 static var time: float = 0.0
 static var level: float = 0.0
+static var simple: bool = true
+
+const SIMPLE_CODE := """
+shader_type spatial;
+render_mode cull_back, unshaded;
+uniform float time = 0.0;
+uniform float level = 0.0;
+uniform vec4 deep_color : source_color = vec4(0.03, 0.22, 0.4, 1.0);
+uniform vec4 shallow_color : source_color = vec4(0.15, 0.48, 0.6, 1.0);
+varying float hgt;
+float wave(vec2 p) {
+	return 0.22 * sin(p.x * 0.35 + time * 1.1) * cos(p.y * 0.27 + time * 0.9)
+		+ 0.10 * sin((p.x + p.y) * 0.8 + time * 1.9);
+}
+void vertex() {
+	vec3 w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	hgt = wave(w.xz);
+	VERTEX.y += level + hgt;
+}
+void fragment() {
+	ALBEDO = mix(deep_color.rgb, shallow_color.rgb, clamp(hgt * 2.5 + 0.5, 0.0, 1.0));
+}
+"""
 
 const SHADER_CODE := """
 shader_type spatial;
@@ -11,8 +34,8 @@ render_mode cull_back, specular_schlick_ggx;
 
 uniform float time = 0.0;
 uniform float level = 0.0;
-uniform vec4 deep_color : source_color = vec4(0.04, 0.33, 0.58, 0.9);
-uniform vec4 shallow_color : source_color = vec4(0.25, 0.7, 0.85, 0.8);
+uniform vec4 deep_color : source_color = vec4(0.03, 0.22, 0.4, 0.9);
+uniform vec4 shallow_color : source_color = vec4(0.15, 0.48, 0.6, 0.8);
 uniform vec4 foam_color : source_color = vec4(0.9, 0.97, 1.0, 1.0);
 
 varying vec3 wpos;
@@ -56,24 +79,33 @@ static func height(x: float, z: float) -> float:
 static func make_mesh() -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	var pm := PlaneMesh.new()
-	pm.size = Vector2(280, 280)
-	pm.subdivide_width = 110
-	pm.subdivide_depth = 110
 	mi.mesh = pm
+	mi.name = "Water"
+	set_quality(mi, 0)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.extra_cull_margin = 5.0
+	return mi
+
+
+static func set_quality(mi: MeshInstance3D, q: int) -> void:
+	simple = q == 0
+	var pm: PlaneMesh = mi.mesh as PlaneMesh
+	var size: float = 200.0 if q == 0 else 280.0
+	var sub: int = 60 if q == 0 else 110
+	pm.size = Vector2(size, size)
+	pm.subdivide_width = sub
+	pm.subdivide_depth = sub
+	mi.set_meta("cell", size / float(sub))
 	var sh := Shader.new()
-	sh.code = SHADER_CODE
+	sh.code = SIMPLE_CODE if simple else SHADER_CODE
 	var m := ShaderMaterial.new()
 	m.shader = sh
 	mi.material_override = m
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.extra_cull_margin = 5.0
-	mi.name = "Water"
-	return mi
 
 
 static func update_mesh(mi: MeshInstance3D, focus: Vector3) -> void:
 	# Плоскость едет за камерой с шагом, кратным размеру клетки (280/110)
-	var cell: float = 280.0 / 110.0
+	var cell: float = mi.get_meta("cell", 2.5)
 	mi.position = Vector3(snappedf(focus.x, cell), 0.0, snappedf(focus.z, cell))
 	var m: ShaderMaterial = mi.material_override as ShaderMaterial
 	m.set_shader_parameter("time", time)

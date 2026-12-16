@@ -10,6 +10,7 @@ signal reset_pressed
 signal next_pressed
 signal seat_toggled
 signal jump_pressed
+signal quality_pressed
 signal tool_changed(tool: int)
 signal block_selected(type: String)
 signal color_selected(c: Color)
@@ -51,6 +52,7 @@ var cat_buttons: Array[Button] = []
 var item_buttons: Dictionary = {}
 var tool_buttons: Array[Button] = []
 var current_cat: int = 0
+var quality_btns: Array[Button] = []
 var _toast_tween: Tween
 
 
@@ -141,6 +143,10 @@ func _build_build_ui() -> void:
 	blocks_label = Label.new()
 	blocks_label.text = "Блоков: 0"
 	tlv.add_child(blocks_label)
+	var qb: Button = _mk_button("Графика", 150, 40, 16)
+	qb.pressed.connect(func() -> void: quality_pressed.emit())
+	tlv.add_child(qb)
+	quality_btns.append(qb)
 
 	# Верхние правые кнопки
 	var tr := HBoxContainer.new()
@@ -177,7 +183,7 @@ func _build_build_ui() -> void:
 
 	# Инструменты слева
 	var tools := VBoxContainer.new()
-	tools.position = Vector2(14, 96)
+	tools.position = Vector2(14, 150)
 	tools.add_theme_constant_override("separation", 6)
 	build_ui.add_child(tools)
 	var group := ButtonGroup.new()
@@ -396,6 +402,10 @@ func _build_sail_ui() -> void:
 	var reset_b: Button = _mk_button("С чекпоинта", 170, 56)
 	reset_b.pressed.connect(func() -> void: reset_pressed.emit())
 	left.add_child(reset_b)
+	var qb2: Button = _mk_button("Графика", 170, 44, 16)
+	qb2.pressed.connect(func() -> void: quality_pressed.emit())
+	left.add_child(qb2)
+	quality_btns.append(qb2)
 
 	var pb_wrap := VBoxContainer.new()
 	pb_wrap.set_anchors_preset(Control.PRESET_CENTER_TOP)
@@ -542,3 +552,8 @@ func set_sail_buttons(has_rocket: bool, has_cannon: bool, has_action: bool) -> v
 
 func set_seat_text(seated: bool) -> void:
 	seat_btn.text = "Встать" if seated else "Сесть"
+
+
+func set_quality_text(name: String) -> void:
+	for b in quality_btns:
+		b.text = "Графика: " + name

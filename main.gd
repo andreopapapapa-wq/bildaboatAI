@@ -13,6 +13,9 @@ var tool: int = HUD.Tool.PLACE
 var current_type: String = "wood"
 var current_color: Color = Color(0, 0, 0, 0)
 var run_coins: int = 0
+var quality: int = 0
+var cur_theme: int = 0
+const QUALITY_NAMES: Array[String] = ["Низкая", "Средняя", "Высокая"]
 var _sunk_timer: float = 0.0
 var _save_timer: float = 0.0
 
@@ -66,16 +69,33 @@ func _ready() -> void:
 	hud.clear_pressed.connect(func() -> void: build_world.clear_all())
 	hud.jump_pressed.connect(func() -> void: player.jump_requested = true)
 	hud.seat_toggled.connect(_on_seat_toggle)
+	hud.quality_pressed.connect(func() -> void:
+		quality = (quality + 1) % 3
+		apply_quality()
+		save_game()
+		hud.toast("Графика: " + QUALITY_NAMES[quality]))
 	hud.set_selected(current_type)
 
 	build_world.changed.connect(_on_build_changed)
 	_load_game()
+	apply_quality()
 	hud.set_coins(coins)
 	_on_build_changed()
 	_save_timer = 0.0
 
 
+func apply_quality() -> void:
+	var vp: Viewport = get_viewport()
+	vp.scaling_3d_scale = [0.7, 0.85, 1.0][quality]
+	vp.msaa_3d = Viewport.MSAA_2X if quality == 2 else Viewport.MSAA_DISABLED
+	cam.camera.far = [200.0, 350.0, 600.0][quality]
+	Water.set_quality(water_mi, quality)
+	_setup_environment(cur_theme)
+	hud.set_quality_text(QUALITY_NAMES[quality])
+
+
 func _setup_environment(theme: int) -> void:
+	cur_theme = theme
 	if env_node == null:
 		env_node = WorldEnvironment.new()
 		env_node.name = "Env"
@@ -103,10 +123,10 @@ func _setup_environment(theme: int) -> void:
 			energy = 0.7
 			sun_rot = Vector3(-40, 30, 0)
 		_:
-			top = Color(0.22, 0.48, 0.9)
-			hor = Color(0.72, 0.87, 0.97)
+			top = Color(0.3, 0.5, 0.8)
+			hor = Color(0.68, 0.8, 0.88)
 			sun_col = Color(1.0, 0.96, 0.88)
-			energy = 1.2
+			energy = 0.9
 			sun_rot = Vector3(-52, -35, 0)
 	psm.sky_top_color = top
 	psm.sky_horizon_color = hor
@@ -118,20 +138,20 @@ func _setup_environment(theme: int) -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.9
+	env.ambient_light_energy = 0.55
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.fog_enabled = true
 	env.fog_light_color = hor
-	env.fog_density = 0.0045
-	env.glow_enabled = true
-	env.glow_intensity = 0.6
+	env.fog_density = [0.008, 0.006, 0.0045][quality]
+	env.glow_enabled = quality == 2
+	env.glow_intensity = 0.35
 	env.glow_bloom = 0.08
 	env.glow_hdr_threshold = 1.0
 	env_node.environment = env
 	sun.light_color = sun_col
 	sun.light_energy = energy
 	sun.rotation_degrees = sun_rot
-	sun.shadow_enabled = true
+	sun.shadow_enabled = quality == 2
 	sun.directional_shadow_max_distance = 55.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.shadow_bias = 0.05
@@ -158,6 +178,7 @@ func _load_game() -> void:
 			var parsed: Variant = JSON.parse_string(f.get_as_text())
 			if parsed is Dictionary:
 				var d: Dictionary = parsed
+				quality = clampi(int(d.get("quality", 0)), 0, 2)
 				coins = int(d.get("coins", 0))
 				max_level = maxi(1, int(d.get("level", 1)))
 				level = max_level
@@ -170,7 +191,7 @@ func _load_game() -> void:
 
 
 func save_game() -> void:
-	var d: Dictionary = {"coins": coins, "level": max_level, "blocks": build_world.to_array()}
+	var d: Dictionary = {"quality": quality, "coins": coins, "level": max_level, "blocks": build_world.to_array()}
 	var f: FileAccess = FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if f != null:
 		f.store_string(JSON.stringify(d))
