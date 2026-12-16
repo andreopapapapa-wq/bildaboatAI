@@ -30,6 +30,9 @@ var hud: HUD
 var sail_root: Node3D
 var course: Course
 var ship: Ship
+var net: Node
+var net_ui: CanvasLayer
+var avatar_root: Node3D
 
 var _touches: Dictionary = {}
 var _pinch_prev: float = 0.0
@@ -51,6 +54,16 @@ func _ready() -> void:
 	player.position = Vector3(0, 0.3, 10.0)
 	add_child(player)
 
+	avatar_root = Node3D.new()
+	avatar_root.name = "Avatars"
+	add_child(avatar_root)
+	net = load("res://net.gd").new()
+	net.name = "Net"
+	get_tree().root.add_child.call_deferred(net)
+	net.avatar_root = avatar_root
+	net.bind_world(build_world)
+	net.local_state_fn = _net_state
+
 	cam = CamRig.new()
 	cam.name = "CamRig"
 	add_child(cam)
@@ -59,6 +72,9 @@ func _ready() -> void:
 	hud = HUD.new()
 	hud.name = "HUD"
 	add_child(hud)
+	net_ui = load("res://net_ui.gd").new()
+	add_child(net_ui)
+	net_ui.setup(net)
 	hud.tool_changed.connect(func(t: int) -> void: _on_tool(t))
 	hud.block_selected.connect(func(t: String) -> void: current_type = t)
 	hud.color_selected.connect(func(c: Color) -> void: current_color = c)
@@ -90,10 +106,11 @@ func _ready() -> void:
 
 
 func apply_quality() -> void:
+	Engine.max_fps = 60
 	var vp: Viewport = get_viewport()
-	vp.scaling_3d_scale = [0.7, 0.85, 1.0][quality]
+	vp.scaling_3d_scale = [0.8, 0.9, 1.0][quality]
 	vp.msaa_3d = Viewport.MSAA_2X if quality == 2 else Viewport.MSAA_DISABLED
-	cam.camera.far = [200.0, 350.0, 600.0][quality]
+	cam.camera.far = [170.0, 350.0, 600.0][quality]
 	Water.set_quality(water_mi, quality)
 	_setup_environment(cur_theme)
 	hud.set_quality_text(QUALITY_NAMES[quality])
@@ -567,6 +584,8 @@ func _process(delta: float) -> void:
 		_save_timer -= delta
 		if _save_timer <= 0.0:
 			save_game()
+	avatar_root.visible = state == "build"
+	net_ui.visible = state == "build"
 	if state == "build":
 		var joy: Vector2 = hud.joystick.value + _kbd_axis()
 		joy = joy.limit_length(1.0)
@@ -620,3 +639,13 @@ func _process(delta: float) -> void:
 					reset_to_checkpoint()
 			else:
 				_sunk_timer = 0.0
+
+
+func _net_state() -> Array:
+	if state != "build" or player == null:
+		return [Vector3.ZERO, 0.0, 0.0, 3]
+	var mode: int = 0
+	if player.sitting:
+		mode = 1 if player.has_cell else 2
+	var sp: float = Vector2(player.velocity.x, player.velocity.z).length()
+	return [player.visual.global_position, player.visual.global_rotation.y, sp, mode]

@@ -548,6 +548,16 @@ func _build_treasure() -> void:
 	var chest := Node3D.new()
 	chest.position = Vector3(0, y0 + 1.5, zt + 3.0)
 	add_child(chest)
+	var cb := StaticBody3D.new()
+	cb.collision_layer = LAYER_WORLD
+	cb.collision_mask = 0
+	var cbs := CollisionShape3D.new()
+	var cbx := BoxShape3D.new()
+	cbx.size = Vector3(2.6, 2.4, 1.8)
+	cbs.shape = cbx
+	cbs.position = Vector3(0, 1.2, 0)
+	cb.add_child(cbs)
+	chest.add_child(cb)
 	BlockDefs._box(chest, Vector3(2.4, 1.4, 1.6), Vector3(0, 0.7, 0), Color(0.6, 0.36, 0.15))
 	BlockDefs._box(chest, Vector3(2.5, 0.25, 1.7), Vector3(0, 1.45, 0), Color(0.45, 0.27, 0.1))
 	BlockDefs._box(chest, Vector3(0.4, 0.5, 0.15), Vector3(0, 1.0, -0.85), Color(1, 0.8, 0.2), Vector3.ZERO, 0.9, 0.3)
@@ -593,10 +603,10 @@ void fragment() {
 	var a := Area3D.new()
 	a.collision_layer = 0
 	a.collision_mask = 1
-	a.position = Vector3(0, y0 + 2.0, zt + 3.0)
+	a.position = Vector3(0, y0 + 2.0, zt)
 	var tcs := CollisionShape3D.new()
 	var tsp := SphereShape3D.new()
-	tsp.radius = 9.0
+	tsp.radius = 19.0
 	tcs.shape = tsp
 	a.add_child(tcs)
 	a.body_entered.connect(_on_treasure)

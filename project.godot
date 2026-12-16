@@ -23,6 +23,8 @@ pointing/emulate_touch_from_mouse=true
 
 [physics]
 
+common/max_physics_steps_per_frame=3
+
 common/physics_ticks_per_second=60
 3d/default_gravity=9.8
 

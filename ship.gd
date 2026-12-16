@@ -123,7 +123,8 @@ signal drowned
 
 var main_bi: int = 0
 var initial_blocks: int = 1
-var grace: float = 1.5
+var mask_node: Node = null
+var grace: float = 0.6
 var swim_time: float = 0.0
 var walk_pos: Vector3 = Vector3.ZERO
 var walk_vy: float = 0.0
@@ -385,21 +386,24 @@ func build(data: Dictionary, xf: Transform3D) -> String:
 
 
 func _make_water_mask() -> void:
-	var mn := Vector3(1e9, 1e9, 1e9)
-	var mx := Vector3(-1e9, -1e9, -1e9)
-	var any: bool = false
+	if is_instance_valid(mask_node):
+		mask_node.queue_free()
+	var cells: Array[Transform3D] = []
 	for s in sbs:
-		if s.body == main_body:
-			mn = mn.min(s.lpos)
-			mx = mx.max(s.lpos)
-			any = true
-	if not any:
+		if s.body == main_body and s.type != "glass":
+			cells.append(Transform3D(Basis.IDENTITY, s.lpos))
+	if cells.is_empty():
 		return
-	var mi := MeshInstance3D.new()
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
 	var bm := BoxMesh.new()
-	bm.size = (mx - mn) + Vector3(0.85, 0.85, 0.85)
-	mi.mesh = bm
-	mi.position = (mn + mx) * 0.5
+	bm.size = Vector3(1.0, 1.0, 1.0)
+	mm.mesh = bm
+	mm.instance_count = cells.size()
+	for k in cells.size():
+		mm.set_instance_transform(k, cells[k])
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = mm
 	var sh := Shader.new()
 	sh.code = MASK_SHADER
 	var m := ShaderMaterial.new()
@@ -408,6 +412,7 @@ func _make_water_mask() -> void:
 	mi.material_override = m
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	main_body.add_child(mi)
+	mask_node = mi
 
 
 func _rebuild_deck() -> void:
@@ -492,13 +497,13 @@ func _process_hits() -> void:
 		return
 	for h in _pending_hits:
 		var imp: float = h["imp"]
-		if imp < 6.0:
+		if imp < 3.5:
 			continue
 		var body: RigidBody3D = h["body"]
 		if not is_instance_valid(body):
 			continue
 		var pos: Vector3 = h["pos"]
-		var dmg: float = (imp - 5.0) * 2.2
+		var dmg: float = (imp - 2.5) * 2.2
 		var xf: Transform3D = body.global_transform
 		var broken: Array[SB] = []
 		for s in sbs:
@@ -551,6 +556,7 @@ func _break_block(s: SB) -> void:
 		cm += o2.lpos * o2.mass
 	total_mass = maxf(tm, 0.1)
 	com_local = cm / total_mass
+	_make_water_mask()
 	_rebuild_deck()
 	_debris(wp, col, body)
 
@@ -721,11 +727,13 @@ func jump() -> void:
 		return
 	if char_state == "standing":
 		var g: float = _ground(walk_pos.x, walk_pos.z, walk_pos.y)
-		if g > -1e8 and walk_pos.y <= g + 0.12:
+		if g > -1e8 and walk_pos.y <= g + 0.12 and absf(walk_vy) < 0.5:
 			walk_vy = 6.2
 	elif char_state == "swim":
-		swim_vel.y = 6.5
-		swim_pos.y += 0.1
+		var wh2: float = Water.height(swim_pos.x, swim_pos.z) - 0.5
+		if swim_pos.y <= wh2 + 0.25 and swim_vel.y < 1.0:
+			swim_vel.y = 6.5
+			swim_pos.y += 0.1
 
 
 func set_seated(v: bool) -> void:
