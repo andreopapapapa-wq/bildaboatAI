@@ -45,8 +45,6 @@ var speed_label: Label
 var integrity_label: Label
 var progress: ProgressBar
 var toast_label: Label
-var seat_btn: Button
-var build_sit_btn: Button
 var win_panel: PanelContainer
 var win_title: Label
 var win_text: Label
@@ -287,14 +285,6 @@ func _build_build_ui() -> void:
 	jump_btn.offset_bottom = -24
 	jump_btn.pressed.connect(func() -> void: jump_pressed.emit())
 	build_ui.add_child(jump_btn)
-	build_sit_btn = _mk_button("Сесть", 150, 54)
-	build_sit_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	build_sit_btn.offset_left = -176
-	build_sit_btn.offset_right = -24
-	build_sit_btn.offset_top = -214
-	build_sit_btn.offset_bottom = -160
-	build_sit_btn.pressed.connect(func() -> void: sit_pressed.emit())
-	build_ui.add_child(build_sit_btn)
 
 
 func _fill_palette() -> void:
@@ -451,14 +441,6 @@ func _build_sail_ui() -> void:
 	integrity_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	right.add_child(integrity_label)
 
-	seat_btn = _mk_button("Встать", 150, 56)
-	seat_btn.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	seat_btn.offset_left = 290
-	seat_btn.offset_right = 440
-	seat_btn.offset_top = -78
-	seat_btn.offset_bottom = -22
-	seat_btn.pressed.connect(func() -> void: seat_toggled.emit())
-	sail_ui.add_child(seat_btn)
 
 	rocket_btn = _action_btn("Ракета", Color(0.9, 0.25, 0.2), -170, -170, 146)
 	fire_btn = _action_btn("Огонь", Color(0.35, 0.35, 0.42), -326, -120, 118)
@@ -569,9 +551,8 @@ func set_sail_buttons(has_rocket: bool, has_cannon: bool, has_action: bool) -> v
 	action_btn.visible = has_action
 
 
-func set_seat_text(t: String) -> void:
-	if seat_btn.text != t:
-		seat_btn.text = t
+func set_seat_text(_t: String) -> void:
+	pass
 
 
 func set_quality_text(name: String) -> void:

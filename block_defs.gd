@@ -78,6 +78,8 @@ static func basis_for_dir(d: int) -> Basis:
 # ---------------------------------------------------------------- материалы
 
 static var _bevel: ImageTexture
+static var _tex_cache: Dictionary = {}
+static var _cur_type: String = ""
 
 
 static func bevel_texture() -> ImageTexture:
@@ -108,8 +110,103 @@ static func bevel_texture() -> ImageTexture:
 	return _bevel
 
 
+
+static func _h(x: int, y: int, s: int) -> float:
+	var n: int = (x * 374761393 + y * 668265263 + s * 2147483647) & 0x7fffffff
+	n = ((n ^ (n >> 13)) * 1274126177) & 0x7fffffff
+	return float(n & 0xffff) / 65535.0
+
+
+static func _finish(img: Image) -> ImageTexture:
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+static func wood_texture() -> ImageTexture:
+	if _tex_cache.has("wood"):
+		return _tex_cache["wood"]
+	var n: int = 128
+	var img := Image.create(n, n, true, Image.FORMAT_RGBA8)
+	for y in n:
+		var plank: int = y / 32
+		var py: int = y % 32
+		var shift: float = _h(plank, 1, 5) * 30.0
+		for x in n:
+			var v: float = 0.9 + 0.08 * sin((x + shift) * 0.22 + sin(y * 0.5 + plank) * 1.5) + (_h(x / 2, y, plank) - 0.5) * 0.08
+			if py < 2:
+				v = 0.55
+			elif py < 4:
+				v = 1.08
+			elif py > 29:
+				v *= 0.82
+			# гвозди
+			var dx: float = minf(absf(x - 9.0), absf(x - 118.0))
+			if dx < 3.0 and absf(py - 16.0) < 3.0:
+				v = 0.45 if dx + absf(py - 16.0) < 3.5 else v
+			var e: int = mini(mini(x, y), mini(n - 1 - x, n - 1 - y))
+			if e < 4:
+				var lit: bool = (x < 4 and x <= y) or (y < 4 and y <= x)
+				v *= 1.12 if lit else 0.7
+			img.set_pixel(x, y, Color(v, v, v, 1.0))
+	_tex_cache["wood"] = _finish(img)
+	return _tex_cache["wood"]
+
+
+static func metal_texture() -> ImageTexture:
+	if _tex_cache.has("metal"):
+		return _tex_cache["metal"]
+	var n: int = 128
+	var img := Image.create(n, n, true, Image.FORMAT_RGBA8)
+	for y in n:
+		var row: float = (_h(0, y, 9) - 0.5) * 0.12
+		for x in n:
+			var v: float = 0.92 + row + (_h(x, y, 3) - 0.5) * 0.05
+			var e: int = mini(mini(x, y), mini(n - 1 - x, n - 1 - y))
+			if e < 5:
+				var lit: bool = (x < 5 and x <= y) or (y < 5 and y <= x)
+				v *= 1.18 if lit else 0.68
+			elif e == 14 or e == 15:
+				v *= 0.72 if e == 14 else 1.15
+			for cx in [22.0, 105.0]:
+				for cy in [22.0, 105.0]:
+					var d: float = Vector2(x - cx, y - cy).length()
+					if d < 4.2:
+						v = 1.2 - d * 0.1 if x - cx < 1.0 and y - cy < 1.0 else 0.8 - d * 0.04
+					elif d < 5.4:
+						v *= 0.6
+			img.set_pixel(x, y, Color(v, v, v, 1.0))
+	_tex_cache["metal"] = _finish(img)
+	return _tex_cache["metal"]
+
+
+static func noise_texture(seed_i: int, amp: float) -> ImageTexture:
+	var key: String = "n%d" % seed_i
+	if _tex_cache.has(key):
+		return _tex_cache[key]
+	var n: int = 128
+	var img := Image.create(n, n, true, Image.FORMAT_RGBA8)
+	for y in n:
+		for x in n:
+			var a: float = _h(x / 4, y / 4, seed_i)
+			var b: float = _h(x / 2, y / 2, seed_i + 1)
+			var c: float = _h(x, y, seed_i + 2)
+			var v: float = 1.0 + ((a * 0.5 + b * 0.3 + c * 0.2) - 0.5) * amp
+			img.set_pixel(x, y, Color(v, v, v, 1.0))
+	_tex_cache[key] = _finish(img)
+	return _tex_cache[key]
+
+
+static func tex_for(type: String) -> ImageTexture:
+	match type:
+		"wood", "tnt", "seat", "helm", "cannon":
+			return wood_texture()
+		"metal", "engine", "jet", "anchor", "motor", "piston", "hinge", "magnet", "outboard":
+			return metal_texture()
+	return bevel_texture()
+
+
 static func mat(c: Color, metallic: float = 0.0, rough: float = 0.75, emissive: float = 0.0, textured: bool = false) -> StandardMaterial3D:
-	var key: String = "%s_%.1f_%.1f_%.1f_%s" % [c.to_html(true), metallic, rough, emissive, textured]
+	var key: String = "%s_%.1f_%.1f_%.1f_%s_%s" % [c.to_html(true), metallic, rough, emissive, textured, _cur_type if textured else ""]
 	if _mat_cache.has(key):
 		return _mat_cache[key]
 	var m := StandardMaterial3D.new()
@@ -118,7 +215,7 @@ static func mat(c: Color, metallic: float = 0.0, rough: float = 0.75, emissive: 
 	if c.a < 1.0:
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	if textured:
-		m.albedo_texture = bevel_texture()
+		m.albedo_texture = tex_for(_cur_type)
 		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	m.metallic = metallic
 	m.roughness = rough
@@ -220,6 +317,7 @@ static func shade(c: Color, f: float) -> Color:
 
 ## Основная модель блока (центр - в нуле, перед - в -Z).
 static func make_visual(type: String, col: Color) -> Node3D:
+	_cur_type = type
 	var root := Node3D.new()
 	root.name = "V_" + type
 	var dark: Color = shade(col, 0.6)

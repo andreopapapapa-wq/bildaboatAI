@@ -31,6 +31,7 @@ const CANNON_SPEED := 26.0
 
 const HP := {"wood": 40.0, "metal": 140.0, "float": 28.0, "glass": 14.0, "tnt": 18.0, "helm": 99999.0}
 const HP_DEFAULT := 55.0
+const WALK_TOP := {"seat": 0.06, "helm": 0.06, "engine": 0.42, "outboard": 0.5, "cannon": 0.4, "rocket": 0.3, "anchor": 0.35, "glass": 0.46, "jet": 0.35}
 const NONWALK: Array[String] = ["flag", "balloon", "blade", "rudder", "magnet"]
 const MASK_SHADER := """
 shader_type spatial;
@@ -85,6 +86,10 @@ var sbs: Array[SB] = []
 var joints: Array[JT] = []
 var main_body: RigidBody3D
 var helm: SB
+var cur_seat: SB
+var sit_cd: float = 0.0
+var climb_t: float = 0.0
+var climb_cd: float = 0.0
 var spawn_xf: Transform3D = Transform3D.IDENTITY
 var total_mass: float = 1.0
 var com_local: Vector3 = Vector3.ZERO
@@ -112,6 +117,7 @@ var _frame: int = 0
 var _box_shape: BoxShape3D
 var _blade_shape: BoxShape3D
 var _fin_shape: BoxShape3D
+var _small_shape: BoxShape3D
 
 var has_rocket: bool = false
 var has_cannon: bool = false
@@ -207,6 +213,8 @@ func build(data: Dictionary, xf: Transform3D) -> String:
 	_box_shape.size = Vector3(0.96, 0.96, 0.96)
 	_blade_shape = BoxShape3D.new()
 	_blade_shape.size = Vector3(0.96, 0.96, 0.2)
+	_small_shape = BoxShape3D.new()
+	_small_shape.size = Vector3(0.4, 0.5, 0.4)
 	_fin_shape = BoxShape3D.new()
 	_fin_shape.size = Vector3(0.2, 0.96, 0.96)
 
@@ -296,6 +304,7 @@ func build(data: Dictionary, xf: Transform3D) -> String:
 			var sb: SB = _make_block(c, data[c], body)
 			if sb.type == "helm" and c == helm_cell:
 				helm = sb
+				cur_seat = sb
 	# индексы тел
 	for r4 in root_to_body.keys():
 		var b3: RigidBody3D = root_to_body[r4]
@@ -421,7 +430,7 @@ func _rebuild_deck() -> void:
 	for s in sbs:
 		if s.body != main_body or NONWALK.has(s.type):
 			continue
-		var top: float = s.lpos.y + (0.06 if (s.type == "seat" or s.type == "helm") else 0.5)
+		var top: float = s.lpos.y + WALK_TOP.get(s.type, 0.5)
 		var key := Vector2i(roundi(s.lpos.x), roundi(s.lpos.z))
 		if not deck.has(key):
 			deck[key] = []
@@ -618,6 +627,10 @@ func _make_block(c: Vector3i, bd: BlockData, body: RigidBody3D) -> SB:
 			cs.shape = _blade_shape
 		"rudder":
 			cs.shape = _fin_shape
+		"flag":
+			cs.shape = _small_shape
+		"balloon":
+			cs.shape = _small_shape
 		_:
 			cs.shape = _box_shape
 	cs.transform = Transform3D(s.lbasis, s.lpos)
@@ -696,7 +709,7 @@ func attach_character(ch: Character) -> void:
 	character = ch
 	if ch.get_parent() != null:
 		ch.get_parent().remove_child(ch)
-	helm.body.add_child(ch)
+	cur_seat.body.add_child(ch)
 	seated = true
 	char_state = "seated"
 	flip_timer = 0.0
@@ -704,11 +717,11 @@ func attach_character(ch: Character) -> void:
 
 
 func _place_character() -> void:
-	if character == null or helm == null:
+	if character == null or cur_seat == null:
 		return
-	var seat_xf := Transform3D(helm.lbasis, helm.lpos)
+	var seat_xf := Transform3D(cur_seat.lbasis, cur_seat.lpos)
 	if not seated:
-		walk_pos = Vector3(helm.lpos.x, helm.lpos.y + 0.06, helm.lpos.z)
+		walk_pos = Vector3(cur_seat.lpos.x, cur_seat.lpos.y + 0.06, cur_seat.lpos.z)
 		walk_vy = 0.0
 		char_speed = 0.0
 		character.set_mode("ground")
@@ -722,10 +735,31 @@ func _place_character() -> void:
 		character.set_mode("stand_here")
 
 
+## Взрыв мины и т.п.: урон блокам рядом с точкой.
+func explode_at(pos: Vector3, strength: float) -> void:
+	if main_body == null:
+		return
+	var best: RigidBody3D = main_body
+	var bd: float = 1e9
+	for b in bodies:
+		var d: float = b.global_position.distance_to(pos)
+		if d < bd:
+			bd = d
+			best = b
+	_pending_hits.append({"pos": pos, "imp": strength, "col": null, "body": best})
+	_flash(pos)
+
+
+func _ctl() -> bool:
+	return seated and cur_seat == helm
+
+
 func jump() -> void:
 	if character == null:
 		return
-	if char_state == "standing":
+	if char_state == "seated":
+		stand_up()
+	elif char_state == "standing":
 		var g: float = _ground(walk_pos.x, walk_pos.z, walk_pos.y)
 		if g > -1e8 and walk_pos.y <= g + 0.12 and absf(walk_vy) < 0.5:
 			walk_vy = 6.2
@@ -736,32 +770,121 @@ func jump() -> void:
 			swim_pos.y += 0.1
 
 
-func set_seated(v: bool) -> void:
-	if char_state == "swim":
-		board()
+## Встать с сиденья (прыжок): подпрыгиваем над ним.
+func stand_up() -> void:
+	if char_state != "seated" or character == null:
 		return
-	seated = v
-	char_state = "seated" if v else "standing"
+	var sw: Vector3 = cur_seat.body.global_transform * cur_seat.lpos
+	var lp: Vector3 = main_body.global_transform.affine_inverse() * sw
+	if character.get_parent() != null:
+		character.get_parent().remove_child(character)
+	main_body.add_child(character)
+	walk_pos = Vector3(lp.x, lp.y + 0.25, lp.z)
+	walk_vy = 5.0
+	char_speed = 0.0
+	seated = false
+	char_state = "standing"
+	sit_cd = 0.9
+	character.set_mode("ground")
+	character.transform = Transform3D(Basis(Vector3.UP, walk_yaw), walk_pos)
+
+
+func _sit_on(s: SB) -> void:
+	cur_seat = s
+	if character.get_parent() != null:
+		character.get_parent().remove_child(character)
+	s.body.add_child(character)
+	char_state = "seated"
+	seated = true
+	flip_timer = 0.0
+	swim_time = 0.0
 	_place_character()
+
+
+## Залез на палубу из воды.
+func _climb() -> void:
+	var lp: Vector3 = main_body.global_transform.affine_inverse() * swim_pos
+	var best_k := Vector2i.ZERO
+	var best_d: float = 1e9
+	for k in deck.keys():
+		var d: float = Vector2(float(k.x) - lp.x, float(k.y) - lp.z).length()
+		if d < best_d:
+			best_d = d
+			best_k = k
+	if best_d > 3.0:
+		return
+	var top: float = -1e9
+	for t in (deck[best_k] as Array):
+		top = maxf(top, float(t))
+	if character.get_parent() != null:
+		character.get_parent().remove_child(character)
+	main_body.add_child(character)
+	walk_pos = Vector3(float(best_k.x), top + 0.1, float(best_k.y))
+	walk_vy = 3.0
+	char_speed = 0.0
+	char_state = "standing"
+	seated = false
+	swim_time = 0.0
+	sit_cd = 0.5
+	character.set_mode("ground")
+	character.transform = Transform3D(Basis(Vector3.UP, walk_yaw), walk_pos)
+
+
+func _seat_touch(cpos: Vector3, airborne: bool) -> void:
+	if sit_cd > 0.0 or not airborne:
+		return
+	for s in sbs:
+		if s.type != "seat" and s.type != "helm":
+			continue
+		var sw: Vector3 = s.body.global_transform * s.lpos
+		if Vector2(cpos.x - sw.x, cpos.z - sw.z).length() < 0.8 and cpos.y + 0.7 > sw.y - 0.2 and cpos.y < sw.y + 1.1:
+			_sit_on(s)
+			return
+
+
+func _auto_climb(delta: float) -> void:
+	if climb_cd > 0.0:
+		climb_cd -= delta
+		climb_t = 0.0
+		return
+	if swim_pos.y > Water.height(swim_pos.x, swim_pos.z) + 0.2:
+		return
+	var near: bool = false
+	for s in sbs:
+		if s.body != main_body or NONWALK.has(s.type):
+			continue
+		var w: Vector3 = main_body.global_transform * s.lpos
+		if Vector2(swim_pos.x - w.x, swim_pos.z - w.z).length() < 1.35 and absf(w.y - swim_pos.y) < 1.8:
+			near = true
+			break
+	if near:
+		climb_t += delta
+		if climb_t > 0.3:
+			climb_t = 0.0
+			_climb()
+	else:
+		climb_t = 0.0
+
+
+func set_seated(v: bool) -> void:
+	if v:
+		if char_state == "standing":
+			_sit_on(cur_seat)
+	else:
+		stand_up()
 
 
 func board() -> void:
 	if char_state != "swim" or character == null:
 		return
-	if character.get_parent() != null:
-		character.get_parent().remove_child(character)
-	helm.body.add_child(character)
-	char_state = "seated"
-	seated = true
-	flip_timer = 0.0
-	_place_character()
+	_sit_on(cur_seat)
 
 
 func throw_off() -> void:
 	if character == null or char_state == "swim":
 		return
 	var gp: Vector3 = character.global_position
-	var hb: RigidBody3D = helm.body
+	var hb: RigidBody3D = cur_seat.body
 	var v: Vector3 = hb.linear_velocity + hb.angular_velocity.cross(gp - hb.global_position)
 	character.get_parent().remove_child(character)
 	add_child(character)
@@ -773,6 +896,8 @@ func throw_off() -> void:
 	swim_vel = v * 0.8 + Vector3(0, 3.5, 0)
 	char_state = "swim"
 	seated = false
+	climb_cd = 1.6
+	sit_cd = 1.5
 	character.set_mode("swim")
 
 
@@ -800,10 +925,11 @@ func _swim_step(delta: float) -> void:
 
 
 func _char_step(delta: float) -> void:
-	if character == null or helm == null:
+	if character == null or cur_seat == null:
 		return
 	var up_y: float = main_body.global_transform.basis.y.y
 	character.visible = true
+	sit_cd = maxf(0.0, sit_cd - delta)
 	if char_state != "swim":
 		var cp: Vector3 = character.global_position
 		if not (is_finite(cp.x) and is_finite(cp.y) and is_finite(cp.z)):
@@ -815,12 +941,20 @@ func _char_step(delta: float) -> void:
 	match char_state:
 		"swim":
 			_swim_step(delta)
+			if up_y > 0.5:
+				var wh3: float = Water.height(swim_pos.x, swim_pos.z) - 0.5
+				_seat_touch(swim_pos, swim_pos.y > wh3 + 0.25)
+				if char_state == "swim":
+					_auto_climb(delta)
 			swim_time += delta
 			if swim_time > 25.0:
 				swim_time = 0.0
 				drowned.emit()
 		"standing":
 			_walk_step(delta)
+			if char_state == "standing" and up_y > 0.5:
+				var gg: float = _ground(walk_pos.x, walk_pos.z, walk_pos.y)
+				_seat_touch(character.global_position, gg < -1e8 or walk_pos.y > gg + 0.2 or absf(walk_vy) > 0.5)
 			if up_y < 0.72:
 				throw_off()
 		"seated":
@@ -847,7 +981,7 @@ func cheer() -> void:
 		character.set_mode("cheer")
 		if not seated:
 			seated = true
-			var seat_xf := Transform3D(helm.lbasis, helm.lpos)
+			var seat_xf := Transform3D(cur_seat.lbasis, cur_seat.lpos)
 			character.transform = seat_xf * Transform3D(Basis.IDENTITY, Vector3(0, -0.33, 0.1))
 			character.set_mode("cheer")
 
@@ -896,11 +1030,11 @@ func _physics_process(delta: float) -> void:
 	_process_hits()
 	_char_step(delta)
 	var to_break: Array[SB] = []
-	var thr: float = throttle if (controls_enabled and seated) else 0.0
-	var str_: float = steer if (controls_enabled and seated) else 0.0
-	var boost_on: bool = boost and controls_enabled and seated
-	var fire_on: bool = fire and controls_enabled and seated
-	var act_on: bool = action and controls_enabled and seated
+	var thr: float = throttle if (controls_enabled and _ctl()) else 0.0
+	var str_: float = steer if (controls_enabled and _ctl()) else 0.0
+	var boost_on: bool = boost and controls_enabled and _ctl()
+	var fire_on: bool = fire and controls_enabled and _ctl()
+	var act_on: bool = action and controls_enabled and _ctl()
 
 	var n: int = bodies.size()
 	var xfs: Array[Transform3D] = []
@@ -1020,7 +1154,7 @@ func _physics_process(delta: float) -> void:
 	for tb in to_break:
 		_break_block(tb)
 	# Помощь в рулении: держит курс и охотно поворачивает
-	if controls_enabled and seated and main_body.global_transform.basis.y.y > 0.5:
+	if controls_enabled and _ctl() and main_body.global_transform.basis.y.y > 0.5:
 		var spd_f: float = 0.4 + 0.6 * clampf(speed() / 3.0, 0.0, 1.0)
 		var tq: float = (-str_ * 2.4 - main_body.angular_velocity.y * 2.0) * main_body.inertia.y * spd_f
 		torques[main_bi] += Vector3(0, tq, 0)
@@ -1037,7 +1171,7 @@ func _physics_process(delta: float) -> void:
 		match j.kind:
 			"motor":
 				var hj: HingeJoint3D = j.node as HingeJoint3D
-				var v: float = _channel_value(j.data) if (controls_enabled and seated) else 0.0
+				var v: float = _channel_value(j.data) if (controls_enabled and _ctl()) else 0.0
 				if j.data.channel() == 0 or absf(v) > 0.05:
 					hj.set_flag(HingeJoint3D.FLAG_ENABLE_MOTOR, true)
 					hj.set_param(HingeJoint3D.PARAM_MOTOR_TARGET_VELOCITY, v * MOTOR_SPEED)
@@ -1050,7 +1184,7 @@ func _physics_process(delta: float) -> void:
 				j.pos = pos
 				var fa: float = 0.0
 				if j.kind == "piston":
-					var v2: float = _channel_value(j.data) if (controls_enabled and seated) else 0.0
+					var v2: float = _channel_value(j.data) if (controls_enabled and _ctl()) else 0.0
 					var target: float = 1.0 if v2 > 0.3 else 0.0
 					fa = clampf(PISTON_KP * (target - pos) - PISTON_KD * vrel, -PISTON_MAX, PISTON_MAX)
 				else:

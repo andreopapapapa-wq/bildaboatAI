@@ -85,11 +85,12 @@ func _ready() -> void:
 	hud.undo_pressed.connect(func() -> void: build_world.undo())
 	hud.clear_pressed.connect(func() -> void: build_world.clear_all())
 	hud.jump_pressed.connect(func() -> void:
-		player.jump_requested = true
+		if state == "build" and player.sitting:
+			_stand_up()
+		else:
+			player.jump_requested = true
 		if state == "sail" and ship != null:
 			ship.jump())
-	hud.seat_toggled.connect(_on_seat_toggle)
-	hud.sit_pressed.connect(_on_build_sit)
 	hud.quality_pressed.connect(func() -> void:
 		quality = (quality + 1) % 3
 		apply_quality()
@@ -160,11 +161,14 @@ func _setup_environment(theme: int) -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.75
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.ambient_light_energy = 0.45
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	env.adjustment_enabled = true
+	env.adjustment_saturation = 1.2
+	env.adjustment_contrast = 1.1
 	env.fog_enabled = true
 	env.fog_light_color = hor
-	env.fog_density = [0.008, 0.006, 0.0045][quality]
+	env.fog_density = [0.004, 0.003, 0.0025][quality]
 	env.glow_enabled = quality == 2
 	env.glow_intensity = 0.35
 	env.glow_bloom = 0.08
@@ -230,47 +234,65 @@ func _notification(what: int) -> void:
 		save_game()
 
 
-func _on_build_sit() -> void:
-	if state != "build":
-		return
-	if player.sitting:
-		_stand_up()
-		return
-	var best := Vector3i.ZERO
-	var bd: float = 3.0
-	var found: bool = false
-	for c in build_world.blocks.keys():
-		var b: BlockData = build_world.blocks[c]
-		if b.type != "seat" and b.type != "helm":
-			continue
-		var d: float = player.global_position.distance_to(BuildWorld.cell_center(c))
-		if d < bd:
-			bd = d
-			best = c
-			found = true
+var _sit_cd: float = 0.0
+
+
+func _sit_on_cell(best: Vector3i) -> void:
+	var sb: BlockData = build_world.blocks[best]
 	player.sitting = true
 	player.active = false
 	player.velocity = Vector3.ZERO
-	player.has_cell = found
-	if found:
-		var sb: BlockData = build_world.blocks[best]
-		player.sit_cell = best
-		player.global_position = BuildWorld.cell_center(best)
-		player.visual.transform = Transform3D(BlockDefs.basis_for_dir(sb.dir), Vector3.ZERO) * Transform3D(Basis.IDENTITY, Vector3(0, -0.33, 0.1))
-		player.visual.set_mode("sit")
-	else:
-		player.visual.set_mode("sitg")
+	player.has_cell = true
+	player.sit_cell = best
+	player.global_position = BuildWorld.cell_center(best)
+	player.visual.transform = Transform3D(BlockDefs.basis_for_dir(sb.dir), Vector3.ZERO) * Transform3D(Basis.IDENTITY, Vector3(0, -0.33, 0.1))
+	player.visual.set_mode("sit")
+
+
+func _free_cell(c: Vector3i) -> bool:
+	return not build_world.blocks.has(c) and c.y >= 0
+
+
+func _stand_pos(c: Vector3i) -> Vector3:
+	# где можно встать, чтобы не оказаться внутри блока
+	var up := Vector3i(0, 1, 0)
+	if _free_cell(c + up) and _free_cell(c + up * 2):
+		return BuildWorld.cell_center(c) + Vector3(0, 0.6, 0)
+	for d in [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]:
+		var n: Vector3i = c + d
+		if _free_cell(n) and _free_cell(n + up):
+			return BuildWorld.cell_center(n) + Vector3(0, -0.4, 0)
+	var y: int = c.y + 1
+	while y < BuildWorld.MAX_Y + 3 and not (_free_cell(Vector3i(c.x, y, c.z)) and _free_cell(Vector3i(c.x, y + 1, c.z))):
+		y += 1
+	return BuildWorld.cell_center(Vector3i(c.x, y, c.z)) + Vector3(0, -0.4, 0)
 
 
 func _stand_up() -> void:
 	if player.has_cell:
-		player.global_position = BuildWorld.cell_center(player.sit_cell) + Vector3(0, 0.7, 0)
+		player.global_position = _stand_pos(player.sit_cell)
 	player.sitting = false
 	player.active = true
 	player.has_cell = false
 	player.visual.position = Vector3.ZERO
 	player.visual.rotation = Vector3.ZERO
 	player.visual.set_mode("ground")
+	player.velocity = Vector3(0, 5.0, 0)
+	_sit_cd = 0.9
+
+
+func _build_seat_touch() -> void:
+	if player.sitting or _sit_cd > 0.0 or player.is_on_floor():
+		return
+	var pp: Vector3 = player.global_position
+	for c in build_world.blocks.keys():
+		var b: BlockData = build_world.blocks[c]
+		if b.type != "seat" and b.type != "helm":
+			continue
+		var cc: Vector3 = BuildWorld.cell_center(c)
+		if Vector2(pp.x - cc.x, pp.z - cc.z).length() < 0.8 and pp.y > cc.y - 0.2 and pp.y < cc.y + 1.5:
+			_sit_on_cell(c)
+			return
 
 
 func _on_build_changed() -> void:
@@ -553,12 +575,6 @@ func next_level() -> void:
 		cam.snap_to(player.position + Vector3(0, 1.2, 0))
 
 
-func _on_seat_toggle() -> void:
-	if ship == null:
-		return
-	ship.set_seated(ship.char_state != "seated")
-
-
 func _on_drowned() -> void:
 	hud.toast("Утонул! Возвращаю на чекпоинт")
 	reset_to_checkpoint.call_deferred()
@@ -595,11 +611,13 @@ func _process(delta: float) -> void:
 		player.cam_yaw = cam.yaw
 		if player.sitting:
 			player.visual.tick(delta, 0.0)
-		var st: String = "Встать" if player.sitting else "Сесть"
-		if hud.build_sit_btn.text != st:
-			hud.build_sit_btn.text = st
+		_sit_cd = maxf(0.0, _sit_cd - delta)
 		if Input.is_key_pressed(KEY_SPACE):
-			player.jump_requested = true
+			if player.sitting:
+				_stand_up()
+			else:
+				player.jump_requested = true
+		_build_seat_touch()
 		cam.follow(player.global_position + Vector3(0, 1.2, 0), delta)
 		Water.update_mesh(water_mi, cam.focus)
 	elif ship != null and ship.built:
@@ -614,13 +632,7 @@ func _process(delta: float) -> void:
 		var c: Vector3 = ship.center()
 		ship.swim_dir = joy2
 		ship.swim_cam_yaw = cam.yaw
-		var seat_t: String = "Встать"
-		if ship.char_state == "standing":
-			seat_t = "Сесть"
-		elif ship.char_state == "swim":
-			seat_t = "На корабль"
-		hud.set_seat_text(seat_t)
-		hud.sail_jump_btn.visible = ship.char_state != "seated"
+		hud.sail_jump_btn.visible = true
 		cam.target_yaw = ship.heading_yaw()
 		var fpos: Vector3 = ship.swim_pos if ship.char_state == "swim" else c
 		cam.follow(fpos + Vector3(0, 0.8, 0), delta)

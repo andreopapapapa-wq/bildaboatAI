@@ -29,6 +29,7 @@ var _flags: Array = []
 var _time: float = 0.0
 var _geysers: Array = []
 var _ufos: Array = []
+var _gusts: Array = []
 var _font: FontFile
 
 
@@ -49,11 +50,11 @@ func generate(lvl: int) -> void:
 	_build_boundaries()
 	_build_start()
 	var z: float = -45.0
-	var kinds: Array[String] = ["rocks", "gate"]
+	var kinds: Array[String] = ["rocks", "gate", "logs"]
 	if lvl >= 2:
-		kinds += ["sweeper", "current", "arch", "geyser"]
+		kinds += ["sweeper", "current", "arch", "geyser", "mines", "bumpers"]
 	if lvl >= 3:
-		kinds += ["whirl", "ice", "ufo"]
+		kinds += ["whirl", "ice", "ufo", "hammer", "crusher", "gust"]
 	var last: String = ""
 	var next_checkpoint: float = -140.0
 	var idx: int = 0
@@ -293,6 +294,18 @@ func _build_section(kind: String, z0: float, seg: float) -> void:
 				var ring := BlockDefs._torus(self, 2.4, 2.9, Vector3(gx3, Water.level + 0.1, gz3), Color(1, 1, 1))
 				ring.scale = Vector3(1, 0.1, 1)
 				_geysers.append({"pos": Vector3(gx3, Water.level, gz3), "col": col_m, "ring": ring, "phase": _rng.randf() * 4.5})
+		"logs":
+			_build_logs(z0, seg)
+		"mines":
+			_build_mines(z0, seg)
+		"bumpers":
+			_build_bumpers(z0, seg)
+		"hammer":
+			_build_hammers(zc)
+		"crusher":
+			_build_crusher(zc)
+		"gust":
+			_build_gust(z0, seg)
 		"ufo":
 			var ux: float = _rng.randf_range(-half_w * 0.4, half_w * 0.4)
 			_build_ufo(Vector3(ux, Water.level + 20.0, zc))
@@ -314,6 +327,187 @@ func _build_section(kind: String, z0: float, seg: float) -> void:
 				BlockDefs._box(ice, sz, Vector3.ZERO, Color(0.8, 0.93, 1.0), Vector3(0, 20, 0), 0.0, 0.2)
 				add_child(ice)
 				_movers.append({"node": ice, "type": "slide", "amp": half_w - 3.0, "speed": 0.5 + 0.12 * i + level * 0.03, "phase": _rng.randf() * TAU, "base": Vector3(0, Water.level + 0.3, zi)})
+
+
+# ------------------------------------------------------------ новые препятствия
+
+func _mover_body(size: Vector3, pos: Vector3, col: Color, hp: float) -> AnimatableBody3D:
+	var b := AnimatableBody3D.new()
+	b.collision_layer = LAYER_WORLD
+	b.collision_mask = 0
+	b.sync_to_physics = true
+	b.position = pos
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = size
+	cs.shape = bs
+	b.add_child(cs)
+	b.set_meta("hp", hp)
+	BlockDefs._box(b, size, Vector3.ZERO, col, Vector3.ZERO, 0.0, 0.7)
+	add_child(b)
+	return b
+
+
+func _build_logs(z0: float, seg: float) -> void:
+	# плавающие брёвна ездят поперёк реки
+	var n: int = mini(3 + level, 6)
+	for i in n:
+		var zl: float = z0 - 8.0 - float(i) * (seg - 16.0) / float(maxi(n - 1, 1))
+		var lg := AnimatableBody3D.new()
+		lg.collision_layer = LAYER_WORLD
+		lg.collision_mask = 0
+		lg.sync_to_physics = true
+		lg.position = Vector3(0, Water.level + 0.1, zl)
+		var cs := CollisionShape3D.new()
+		var cy := CylinderShape3D.new()
+		cy.radius = 0.7
+		cy.height = 7.0
+		cs.shape = cy
+		cs.rotation_degrees = Vector3(0, 0, 90)
+		lg.add_child(cs)
+		lg.set_meta("hp", 60.0)
+		BlockDefs._cyl(lg, 0.7, 0.7, 7.0, Vector3.ZERO, Color(0.55, 0.36, 0.18), Vector3(0, 0, 90), 0.0, 0.9, 0.0, 10)
+		BlockDefs._cyl(lg, 0.72, 0.72, 0.3, Vector3(3.4, 0, 0), Color(0.85, 0.7, 0.45), Vector3(0, 0, 90), 0.0, 0.9, 0.0, 10)
+		add_child(lg)
+		_movers.append({"node": lg, "type": "slide", "amp": half_w - 4.0, "speed": 0.6 + 0.1 * float(i % 3), "phase": _rng.randf() * TAU, "base": lg.position})
+
+
+func _build_mines(z0: float, seg: float) -> void:
+	var n: int = mini(6 + level * 2, 16)
+	for i in n:
+		var zm: float = z0 - 6.0 - _rng.randf() * (seg - 12.0)
+		var xm: float = _rng.randf_range(-half_w + 2.0, half_w - 2.0)
+		var mine := Node3D.new()
+		mine.position = Vector3(xm, Water.level + 0.2, zm)
+		add_child(mine)
+		BlockDefs._sph(mine, 0.8, Vector3.ZERO, Color(0.22, 0.22, 0.26), 0.6, 0.4, 0.0, 12)
+		for k in 8:
+			var dir := Vector3(1, 0, 0).rotated(Vector3.UP, float(k) * TAU / 8.0)
+			var sp_m: MeshInstance3D = BlockDefs._cyl(mine, 0.0, 0.14, 0.5, dir * 0.95, Color(0.85, 0.2, 0.15), Vector3.ZERO, 0.0, 0.5, 0.0, 5)
+			sp_m.basis = Basis(Quaternion(Vector3.UP, dir))
+		BlockDefs._sph(mine, 0.16, Vector3(0, 0.85, 0), Color(1, 0.9, 0.2), 0.0, 0.4, 1.5, 6)
+		var a := Area3D.new()
+		a.collision_layer = 0
+		a.collision_mask = 1
+		var cs := CollisionShape3D.new()
+		var sp := SphereShape3D.new()
+		sp.radius = 1.6
+		cs.shape = sp
+		a.add_child(cs)
+		mine.add_child(a)
+		a.body_entered.connect(func(body: Node) -> void: _explode_mine(mine, body))
+		_movers.append({"node": mine, "type": "bob", "phase": _rng.randf() * TAU, "base": mine.position})
+
+
+func _explode_mine(mine: Node3D, body: Node) -> void:
+	if not is_instance_valid(mine) or not (body is RigidBody3D) or not body.is_in_group("shipbody"):
+		return
+	var p: Vector3 = mine.global_position
+	var rb: RigidBody3D = body as RigidBody3D
+	var ship: Node = rb.get_parent()
+	if ship != null and ship.has_method("explode_at"):
+		ship.explode_at(p, 55.0)
+	var dir: Vector3 = rb.global_position - p
+	dir.y = absf(dir.y) + 0.6
+	rb.apply_central_impulse(dir.normalized() * rb.mass * 9.0)
+	var fl: MeshInstance3D = BlockDefs._sph(self, 0.8, Vector3.ZERO, Color(1.0, 0.6, 0.15), 0.0, 0.5, 3.0, 10)
+	fl.global_position = p
+	var tw: Tween = create_tween()
+	tw.tween_property(fl, "scale", Vector3(5, 5, 5), 0.3)
+	tw.tween_callback(fl.queue_free)
+	mine.queue_free()
+
+
+func _build_bumpers(z0: float, seg: float) -> void:
+	var n: int = mini(5 + level, 10)
+	for i in n:
+		var zb: float = z0 - 7.0 - _rng.randf() * (seg - 14.0)
+		var xb: float = _rng.randf_range(-half_w + 3.0, half_w - 3.0)
+		var bp := Node3D.new()
+		bp.position = Vector3(xb, Water.level, zb)
+		add_child(bp)
+		BlockDefs._cyl(bp, 1.4, 1.5, 2.4, Vector3(0, 0.4, 0), Color(0.95, 0.25, 0.3), Vector3.ZERO, 0.0, 0.35, 0.0, 14)
+		BlockDefs._cyl(bp, 1.45, 1.45, 0.45, Vector3(0, 0.7, 0), Color(1, 1, 1), Vector3.ZERO, 0.0, 0.35, 0.0, 14)
+		BlockDefs._cyl(bp, 1.1, 1.1, 0.2, Vector3(0, 1.7, 0), Color(1.0, 0.85, 0.2), Vector3.ZERO, 0.0, 0.3, 0.6, 14)
+		var sb := StaticBody3D.new()
+		sb.collision_layer = LAYER_WORLD
+		sb.collision_mask = 0
+		var cs := CollisionShape3D.new()
+		var cy := CylinderShape3D.new()
+		cy.radius = 1.45
+		cy.height = 2.4
+		cs.shape = cy
+		cs.position = Vector3(0, 0.4, 0)
+		sb.add_child(cs)
+		bp.add_child(sb)
+		var a := Area3D.new()
+		a.collision_layer = 0
+		a.collision_mask = 1
+		var acs := CollisionShape3D.new()
+		var asp := CylinderShape3D.new()
+		asp.radius = 2.0
+		asp.height = 2.6
+		acs.shape = asp
+		acs.position = Vector3(0, 0.4, 0)
+		a.add_child(acs)
+		bp.add_child(a)
+		a.body_entered.connect(func(body: Node) -> void:
+			if body is RigidBody3D and body.is_in_group("shipbody"):
+				var rb: RigidBody3D = body as RigidBody3D
+				var dir: Vector3 = rb.global_position - bp.global_position
+				dir.y = 0.35
+				rb.apply_central_impulse(dir.normalized() * rb.mass * 11.0))
+
+
+func _build_hammers(zc: float) -> void:
+	var n: int = 3
+	for i in n:
+		var px: float = -half_w * 0.55 + float(i) * half_w * 0.55
+		var pivot := AnimatableBody3D.new()
+		pivot.collision_layer = LAYER_WORLD
+		pivot.collision_mask = 0
+		pivot.sync_to_physics = true
+		var r: float = 9.0
+		pivot.position = Vector3(px, Water.level + r + 0.2, zc + float(i - 1) * 6.0)
+		var cs := CollisionShape3D.new()
+		var bs := BoxShape3D.new()
+		bs.size = Vector3(3.2, 3.0, 3.2)
+		cs.shape = bs
+		cs.position = Vector3(0, -r, 0)
+		pivot.add_child(cs)
+		pivot.set_meta("hp", 200.0)
+		BlockDefs._box(pivot, bs.size, Vector3(0, -r, 0), Color(0.45, 0.45, 0.5), Vector3.ZERO, 0.5, 0.4)
+		BlockDefs._box(pivot, Vector3(3.3, 0.5, 3.3), Vector3(0, -r + 1.3, 0), Color(0.95, 0.75, 0.15))
+		BlockDefs._cyl(pivot, 0.18, 0.18, r - 1.5, Vector3(0, -(r - 1.5) * 0.5 - 0.0, 0), Color(0.3, 0.3, 0.34), Vector3.ZERO, 0.6, 0.4, 0.0, 6)
+		add_child(pivot)
+		var post := BlockDefs._cyl(self, 0.5, 0.5, r + 6.0, Vector3(px, Water.level + (r + 6.0) * 0.5 - 3.0, pivot.position.z), Color(0.5, 0.5, 0.56), Vector3.ZERO, 0.4, 0.5, 0.0, 8)
+		post.visible = true
+		_movers.append({"node": pivot, "type": "pendulum", "amp": 1.0, "speed": 1.3 + 0.2 * float(i), "phase": float(i) * 1.7})
+
+
+func _build_crusher(zc: float) -> void:
+	var total: float = half_w * 2.0 + 4.0
+	var w: float = maxf((total - 16.0) * 0.5, 4.0)
+	var travel: float = 5.0
+	for sgn in [-1.0, 1.0]:
+		var bx: float = sgn * (half_w + 2.0 - w * 0.5)
+		var wall: AnimatableBody3D = _mover_body(Vector3(w, 4.0, 2.4), Vector3(bx, Water.level + 1.2, zc), Color(0.5, 0.35, 0.3), 260.0)
+		BlockDefs._box(wall, Vector3(w + 0.1, 0.5, 2.5), Vector3(0, 1.9, 0), Color(1.0, 0.8, 0.15))
+		_movers.append({"node": wall, "type": "push", "dir": -sgn, "travel": travel, "speed": 0.9, "phase": 0.0, "base": wall.position})
+
+
+func _build_gust(z0: float, seg: float) -> void:
+	_gusts.append({"z0": z0, "z1": z0 - seg, "sign": 1.0 if _rng.randf() < 0.5 else -1.0, "ph": _rng.randf() * 6.0})
+	_label("Ветер!", Vector3(0, Water.level + 6.0, z0 - 2.0), 7.0, Color(0.8, 0.95, 1.0))
+	for i in 14:
+		var st: MeshInstance3D = MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(6.0, 0.08, 0.08)
+		st.mesh = bm
+		st.material_override = BlockDefs.mat(Color(1, 1, 1, 0.55), 0.0, 0.5, 0.4)
+		st.position = Vector3(_rng.randf_range(-half_w, half_w), Water.level + _rng.randf_range(1.0, 5.0), z0 - _rng.randf() * seg)
+		add_child(st)
+		_movers.append({"node": st, "type": "streak", "speed": _rng.randf_range(10.0, 16.0), "z0": z0, "z1": z0 - seg})
 
 
 func _build_ufo(pos: Vector3) -> void:
@@ -644,9 +838,10 @@ func current_at(p: Vector3) -> Vector3:
 func _physics_process(delta: float) -> void:
 	_time += delta
 	for m in _movers:
-		var node: Node3D = m["node"]
-		if not is_instance_valid(node):
+		var nv: Variant = m["node"]
+		if not is_instance_valid(nv):
 			continue
+		var node: Node3D = nv
 		match m["type"]:
 			"spin":
 				node.rotation.y = (m["phase"] as float) + _time * (m["speed"] as float)
@@ -655,6 +850,20 @@ func _physics_process(delta: float) -> void:
 				node.position = Vector3(b.x + sin(_time * (m["speed"] as float) + (m["phase"] as float)) * (m["amp"] as float), b.y, b.z)
 			"visual_spin":
 				node.rotation.y -= delta * (m["speed"] as float)
+			"bob":
+				var bb: Vector3 = m["base"]
+				node.position = bb + Vector3(0, sin(_time * 1.8 + (m["phase"] as float)) * 0.18, 0)
+			"pendulum":
+				node.rotation.z = sin(_time * (m["speed"] as float) + (m["phase"] as float)) * (m["amp"] as float)
+			"push":
+				var pb: Vector3 = m["base"]
+				var f: float = 0.5 + 0.5 * sin(_time * (m["speed"] as float) + (m["phase"] as float))
+				node.position = Vector3(pb.x + (m["dir"] as float) * f * (m["travel"] as float), pb.y, pb.z)
+			"streak":
+				node.position.z += delta * (m["speed"] as float) * 0.0
+				node.position.x += delta * (m["speed"] as float)
+				if node.position.x > half_w + 4.0:
+					node.position.x = -half_w - 4.0
 	_physics_extras(delta)
 	# Ящики плавают
 	for rb in _crates:
@@ -667,9 +876,16 @@ func _physics_process(delta: float) -> void:
 
 
 func _physics_extras(delta: float) -> void:
-	if _geysers.is_empty() and _ufos.is_empty():
+	if _geysers.is_empty() and _ufos.is_empty() and _gusts.is_empty():
 		return
 	var bodies: Array = get_tree().get_nodes_in_group("shipbody")
+	for gu in _gusts:
+		var dirg: float = (gu["sign"] as float) * (1.0 if fmod(_time + (gu["ph"] as float), 6.0) < 3.0 else -1.0)
+		for bg in bodies:
+			var rbg: RigidBody3D = bg as RigidBody3D
+			var gz: float = rbg.global_position.z
+			if gz < (gu["z0"] as float) and gz > (gu["z1"] as float):
+				rbg.apply_central_force(Vector3(dirg * rbg.mass * 6.5, 0, 0))
 	for g in _geysers:
 		var t: float = fmod(_time + (g["phase"] as float), 4.5)
 		var on: bool = t < 1.3

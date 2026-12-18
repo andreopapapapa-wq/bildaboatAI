@@ -50,9 +50,19 @@ func _build_island() -> void:
 	cs.position = Vector3(0, -0.75, 0)
 	island.add_child(cs)
 	add_child(island)
-	BlockDefs._cyl(island, 22.0, 22.5, 1.4, Vector3(0, -0.75, 0), Color(0.95, 0.82, 0.5), Vector3.ZERO, 0.0, 0.95, 0.0, 40)
-	BlockDefs._cyl(island, 21.0, 21.0, 0.05, Vector3(0, -0.03, 0), Color(0.3, 0.78, 0.28), Vector3.ZERO, 0.0, 0.95, 0.0, 40)
-	BlockDefs._cyl(island, 14.0, 14.0, 0.06, Vector3(0, -0.02, 0), Color(0.95, 0.82, 0.5), Vector3.ZERO, 0.0, 0.95, 0.0, 40)
+	var m1: MeshInstance3D = BlockDefs._cyl(island, 22.0, 22.5, 1.4, Vector3(0, -0.75, 0), Color(0.95, 0.82, 0.5), Vector3.ZERO, 0.0, 0.95, 0.0, 40)
+	var m2: MeshInstance3D = BlockDefs._cyl(island, 21.0, 21.0, 0.05, Vector3(0, -0.03, 0), Color(0.27, 0.6, 0.2), Vector3.ZERO, 0.0, 0.95, 0.0, 40)
+	var m3: MeshInstance3D = BlockDefs._cyl(island, 14.0, 14.0, 0.06, Vector3(0, -0.02, 0), Color(0.95, 0.82, 0.5), Vector3.ZERO, 0.0, 0.95, 0.0, 40)
+	for pr in [[m1, 11, 0.35], [m2, 12, 0.5], [m3, 13, 0.3]]:
+		var gm := StandardMaterial3D.new()
+		var base: StandardMaterial3D = (pr[0] as MeshInstance3D).material_override
+		gm.albedo_color = base.albedo_color
+		gm.albedo_texture = BlockDefs.noise_texture(pr[1], pr[2])
+		gm.uv1_triplanar = true
+		gm.uv1_scale = Vector3(0.35, 0.35, 0.35)
+		gm.roughness = 0.95
+		gm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		(pr[0] as MeshInstance3D).material_override = gm
 
 	# Платформа-сетка
 	var plate := StaticBody3D.new()
@@ -252,7 +262,19 @@ func _make_node(c: Vector3i, data: BlockData, pop: bool) -> void:
 	body.collision_mask = 0
 	body.set_meta("cell", c)
 	var cs := CollisionShape3D.new()
-	cs.shape = _shape
+	match data.type:
+		"blade":
+			var bs := BoxShape3D.new()
+			bs.size = Vector3(0.98, 0.98, 0.3)
+			cs.shape = bs
+			cs.basis = BlockDefs.basis_for_dir(data.dir)
+		"rudder":
+			var rs := BoxShape3D.new()
+			rs.size = Vector3(0.3, 0.98, 0.98)
+			cs.shape = rs
+			cs.basis = BlockDefs.basis_for_dir(data.dir)
+		_:
+			cs.shape = _shape
 	body.add_child(cs)
 	var vis := Node3D.new()
 	vis.name = "Vis"
