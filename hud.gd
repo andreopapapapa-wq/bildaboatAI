@@ -10,6 +10,8 @@ signal reset_pressed
 signal next_pressed
 signal seat_toggled
 signal jump_pressed
+signal resize_requested(axis: int, step: float)
+signal resize_reset
 signal quality_pressed
 signal sit_pressed
 signal tool_changed(tool: int)
@@ -18,7 +20,7 @@ signal color_selected(c: Color)
 
 enum Tool { PLACE, REMOVE, ROTATE, PAINT, CONFIG, SCALE }
 
-const TOOL_NAMES: Array[String] = ["Поставить", "Убрать", "Повернуть", "Красить", "Настроить", "Рулетка"]
+const TOOL_NAMES: Array[String] = ["Поставить", "Убрать", "Повернуть", "Красить", "Настроить", "Размер"]
 const COLORS: Array[Color] = [
 	Color(0, 0, 0, 0),
 	Color(0.90, 0.22, 0.22), Color(0.98, 0.55, 0.15), Color(1.0, 0.85, 0.2),
@@ -33,6 +35,8 @@ var jump_btn: TouchButton
 var rocket_btn: TouchButton
 var fire_btn: TouchButton
 var action_btn: TouchButton
+var size_panel: PanelContainer
+var size_label: Label
 var sail_jump_btn: TouchButton
 var build_ui: Control
 var sail_ui: Control
@@ -182,6 +186,37 @@ func _build_build_ui() -> void:
 	play_b.add_theme_stylebox_override("hover", UITheme._box(Color(0.25, 0.8, 0.35, 0.95), Color(1, 1, 1, 0.9), 3))
 	play_b.pressed.connect(func() -> void: play_pressed.emit())
 	tr.add_child(play_b)
+
+	# Панель размера (инструмент «Размер»)
+	size_panel = PanelContainer.new()
+	size_panel.position = Vector2(176, 130)
+	size_panel.visible = false
+	build_ui.add_child(size_panel)
+	var spv := VBoxContainer.new()
+	spv.add_theme_constant_override("separation", 4)
+	size_panel.add_child(spv)
+	size_label = Label.new()
+	size_label.text = "Тапни блок"
+	spv.add_child(size_label)
+	var ax_names: Array[String] = ["Ширина", "Высота", "Длина"]
+	for ai in 3:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 6)
+		spv.add_child(row)
+		var nm := Label.new()
+		nm.text = ax_names[ai]
+		nm.custom_minimum_size = Vector2(92, 0)
+		row.add_child(nm)
+		var axi: int = ai
+		var bm: Button = _mk_button("−", 62, 46, 24)
+		bm.pressed.connect(func() -> void: resize_requested.emit(axi, -0.25))
+		row.add_child(bm)
+		var bp: Button = _mk_button("+", 62, 46, 24)
+		bp.pressed.connect(func() -> void: resize_requested.emit(axi, 0.25))
+		row.add_child(bp)
+	var rs: Button = _mk_button("Сбросить", 220, 40, 16)
+	rs.pressed.connect(func() -> void: resize_reset.emit())
+	spv.add_child(rs)
 
 	# Инструменты слева
 	var tools := VBoxContainer.new()
@@ -562,3 +597,10 @@ func set_quality_text(name: String) -> void:
 
 func set_integrity(p: float) -> void:
 	integrity_label.text = "Прочность: %d%%" % int(p * 100.0)
+
+
+func show_size(cell: Variant, sz: Vector3) -> void:
+	if cell == null:
+		size_label.text = "Тапни блок"
+	else:
+		size_label.text = "Размер: %.2f × %.2f × %.2f" % [sz.x, sz.y, sz.z]

@@ -16,6 +16,7 @@ const ORDER: Array[String] = [
 	"seat", "helm",
 	"engine", "outboard", "jet", "rocket", "balloon", "cannon", "tnt",
 	"motor", "piston", "spring", "hinge", "anchor", "magnet",
+	"prop", "turbo", "gyro", "grav", "chute", "servo", "lamp",
 ]
 
 static var DEFS: Dictionary = _make_defs()
@@ -53,11 +54,32 @@ static func _make_defs() -> Dictionary:
 		"flag": _d("Флаг", 0, 0.1, 0.1, Color(0.92, 0.16, 0.22), false, "Украшение. Покрась в любой цвет!"),
 		"jet": _d("Турбина", 2, 2.0, 0.5, Color(0.5, 0.55, 0.65), true, "Сильная тяга на газ. Работает и в воздухе."),
 		"tnt": _d("Динамит", 2, 1.0, 0.8, Color(0.88, 0.14, 0.12), true, "Один взрыв на «Кнопку»: бросает вперёд и вверх."),
+		"prop": _d("Пропеллер", 2, 0.5, 0.3, Color(0.9, 0.9, 0.95), true, "Тянет вперёд и в воздухе. Делай самолёты и вентиляторы!"),
+		"turbo": _d("Турбо", 2, 1.0, 0.5, Color(0.95, 0.5, 0.1), true, "Мощный рывок вперёд на «Кнопку», потом перезарядка."),
+		"gyro": _d("Гироскоп", 3, 1.2, 0.8, Color(0.4, 0.75, 0.55), false, "Выпрямляет корабль и гасит кувырки."),
+		"grav": _d("Антиграв", 3, 2.0, 0.8, Color(0.55, 0.4, 0.9), false, "Держи «Кнопку» — корабль парит вверх."),
+		"chute": _d("Парашют", 3, 0.3, 0.3, Color(0.95, 0.55, 0.15), false, "«Кнопка» — тормозит падение и скорость."),
+		"servo": _d("Сервопривод", 3, 1.2, 1.0, Color(0.95, 0.5, 0.2), true, "Поворачивает голову на угол: руль, газ или кнопка (в Настройке).", "servo"),
+		"lamp": _d("Лампа", 0, 0.2, 0.5, Color(1.0, 0.92, 0.55), false, "Светится. Покрась в любой цвет!"),
 		"anchor": _d("Якорь", 3, 3.0, 0.6, Color(0.3, 0.33, 0.4), false, "Держи «Кнопку» — корабль тормозит."),
 	}
-	for k in ["motor", "piston", "spring", "hinge"]:
+	for k in ["motor", "piston", "spring", "hinge", "servo"]:
 		(d[k] as Dictionary)["joint"] = k
 	return d
+
+
+## Размер коллайдера блока (в осях блока) с учётом растяжения по осям мира.
+static func shape_size(type: String, dir: int, sz: Vector3) -> Vector3:
+	var base := Vector3(0.96, 0.96, 0.96)
+	match type:
+		"blade":
+			base = Vector3(0.96, 0.96, 0.2)
+		"rudder":
+			base = Vector3(0.2, 0.96, 0.96)
+		"flag", "balloon":
+			base = Vector3(0.4, 0.5, 0.4)
+	var loc: Vector3 = (basis_for_dir(dir).inverse() * sz).abs()
+	return Vector3(base.x * loc.x, base.y * loc.y, base.z * loc.z)
 
 
 static func get_def(type: String) -> Dictionary:
@@ -200,7 +222,7 @@ static func tex_for(type: String) -> ImageTexture:
 	match type:
 		"wood", "tnt", "seat", "helm", "cannon":
 			return wood_texture()
-		"metal", "engine", "jet", "anchor", "motor", "piston", "hinge", "magnet", "outboard":
+		"metal", "engine", "jet", "anchor", "motor", "piston", "hinge", "magnet", "outboard", "prop", "turbo", "gyro", "grav", "servo":
 			return metal_texture()
 	return bevel_texture()
 
@@ -419,6 +441,45 @@ static func make_visual(type: String, col: Color) -> Node3D:
 			_cyl(root, 0.03, 0.03, 0.25, Vector3(0, 0.6, 0), Color(0.15, 0.1, 0.05), Vector3.ZERO, 0.0, 0.8, 0.0, 6)
 			_sph(root, 0.07, Vector3(0, 0.75, 0), Color(1, 0.8, 0.2), 0.0, 0.5, 1.5, 6)
 			_cyl(root, 0.0, 0.12, 0.28, Vector3(0, 0.0, -0.58), Color(1, 0.85, 0.2), Vector3(-90, 0, 0), 0.0, 0.5, 0.3)
+		"prop":
+			_cyl(root, 0.2, 0.26, 0.5, Vector3(0, 0, 0.2), col, Vector3(90, 0, 0), 0.5, 0.4)
+			_box(root, Vector3(0.5, 0.2, 0.5), Vector3(0, 0.3, 0.2), Color(0.85, 0.2, 0.2))
+			var psp: Node3D = _node(root, "Spin", Vector3(0, 0, -0.1))
+			_cyl(psp, 0.09, 0.09, 0.22, Vector3.ZERO, Color(0.25, 0.25, 0.28), Vector3(90, 0, 0))
+			for kk in 3:
+				_box(psp, Vector3(0.16, 0.95, 0.04), Vector3.ZERO, Color(0.85, 0.85, 0.9), Vector3(0, 0, kk * 60.0), 0.7, 0.3)
+		"turbo":
+			_cyl(root, 0.34, 0.4, 0.9, Vector3(0, 0, 0.0), col, Vector3(90, 0, 0), 0.5, 0.35)
+			_cyl(root, 0.3, 0.22, 0.2, Vector3(0, 0, 0.52), Color(0.2, 0.2, 0.22), Vector3(90, 0, 0), 0.6, 0.4)
+			_box(root, Vector3(0.9, 0.1, 0.5), Vector3(0, 0.0, 0.1), Color(1.0, 0.85, 0.1))
+			var tfl: Node3D = _node(root, "Flame", Vector3(0, 0, 1.0))
+			_cyl(tfl, 0.0, 0.3, 1.3, Vector3.ZERO, Color(1.0, 0.55, 0.1), Vector3(90, 0, 0), 0.0, 0.5, 2.0)
+			tfl.visible = false
+		"gyro":
+			_box(root, Vector3(0.98, 0.98, 0.98), Vector3.ZERO, col, Vector3.ZERO, 0.5, 0.4)
+			var gsp: Node3D = _node(root, "Spin", Vector3.ZERO)
+			_cyl(gsp, 0.42, 0.42, 1.02, Vector3.ZERO, Color(0.9, 0.9, 0.95), Vector3(90, 0, 0), 0.8, 0.25)
+			_cyl(gsp, 0.12, 0.12, 1.06, Vector3.ZERO, Color(0.9, 0.25, 0.2), Vector3(90, 0, 0), 0.4, 0.4)
+		"grav":
+			_box(root, Vector3(0.98, 0.5, 0.98), Vector3(0, -0.24, 0), col, Vector3.ZERO, 0.5, 0.35)
+			_cyl(root, 0.36, 0.4, 0.2, Vector3(0, 0.1, 0), Color(0.85, 0.85, 0.95), Vector3.ZERO, 0.7, 0.3)
+			var gl: Node3D = _node(root, "Glow", Vector3(0, 0.3, 0))
+			_sph(gl, 0.3, Vector3.ZERO, Color(0.5, 0.9, 1.0), 0.0, 0.3, 2.0)
+			gl.visible = false
+		"chute":
+			_box(root, Vector3(0.5, 0.5, 0.4), Vector3(0, 0, 0), Color(0.45, 0.3, 0.2))
+			_sph(root, 0.34, Vector3(0, 0.38, 0), col, 0.0, 0.7, 0.0, 10)
+			_box(root, Vector3(0.6, 0.06, 0.06), Vector3(0, 0.1, 0), Color(0.95, 0.95, 0.95))
+		"servo":
+			_box(root, Vector3(0.98, 0.98, 0.5), Vector3(0, 0, 0.24), col, Vector3.ZERO, 0.4, 0.45)
+			_box(root, Vector3(0.5, 0.18, 0.3), Vector3(0, 0.5, 0.3), Color(0.2, 0.7, 0.3))
+			_cyl(root, 0.3, 0.3, 0.1, Vector3(0, 0, -0.06), Color(0.15, 0.15, 0.2), Vector3(90, 0, 0), 0.6, 0.4)
+			_box(root, Vector3(0.7, 0.07, 0.06), Vector3(0, 0, 0.5), Color(1, 1, 1))
+		"lamp":
+			_box(root, Vector3(0.98, 0.98, 0.98), Vector3.ZERO, shade(col, 0.55), Vector3.ZERO, 0.3, 0.5)
+			_box(root, Vector3(0.8, 0.8, 0.8), Vector3.ZERO, col, Vector3.ZERO, 0.0, 0.3, 1.6)
+			_box(root, Vector3(1.0, 0.1, 1.0), Vector3(0, 0.46, 0), Color(0.3, 0.3, 0.33))
+			_box(root, Vector3(1.0, 0.1, 1.0), Vector3(0, -0.46, 0), Color(0.3, 0.3, 0.33))
 		"anchor":
 			_box(root, Vector3(0.14, 0.95, 0.14), Vector3(0, 0, 0), col, Vector3.ZERO, 0.7, 0.4)
 			_box(root, Vector3(0.7, 0.14, 0.14), Vector3(0, 0.25, 0), col, Vector3.ZERO, 0.7, 0.4)
@@ -470,6 +531,9 @@ static func make_head_visual(type: String, col: Color) -> Node3D:
 			_box(root, Vector3(0.9, 0.9, 0.12), Vector3(0, 0, -0.45), dark, Vector3.ZERO, 0.5, 0.4)
 		"spring":
 			_box(root, Vector3(0.9, 0.9, 0.12), Vector3(0, 0, -0.45), dark, Vector3.ZERO, 0.5, 0.4)
+		"servo":
+			_cyl(root, 0.45, 0.45, 0.14, Vector3(0, 0, -0.43), Color(0.95, 0.95, 0.95), Vector3(90, 0, 0), 0.7, 0.3)
+			_box(root, Vector3(0.9, 0.12, 0.2), Vector3(0, 0, -0.5), Color(0.2, 0.7, 0.3))
 		_:
 			_box(root, Vector3(0.5, 0.5, 0.1), Vector3(0, 0, -0.45), col)
 	return root

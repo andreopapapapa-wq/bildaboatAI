@@ -6,13 +6,14 @@ var yaw: float = 0.6
 var pitch: float = -0.45
 var distance: float = 11.0
 var min_dist: float = 4.0
-var max_dist: float = 40.0
+var max_dist: float = 80.0
 var focus: Vector3 = Vector3.ZERO
 var follow_speed: float = 8.0
 var auto_follow_yaw: bool = false
 var target_yaw: float = 0.0
 var idle_time: float = 99.0
 var camera: Camera3D
+var collide_mask: int = 0
 
 
 func _ready() -> void:
@@ -52,4 +53,12 @@ func follow(target_pos: Vector3, delta: float) -> void:
 func _apply() -> void:
 	var b := Basis.from_euler(Vector3(pitch, yaw, 0))
 	global_transform = Transform3D(b, focus)
-	camera.position = Vector3(0, 0, distance)
+	var dist: float = distance
+	if collide_mask != 0 and is_inside_tree():
+		var from: Vector3 = focus
+		var to: Vector3 = global_transform * Vector3(0, 0, distance)
+		var q := PhysicsRayQueryParameters3D.create(from, to, collide_mask)
+		var hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(q)
+		if not hit.is_empty():
+			dist = maxf(1.0, from.distance_to(hit["position"]) - 0.5)
+	camera.position = Vector3(0, 0, dist)

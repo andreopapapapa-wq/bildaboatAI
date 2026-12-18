@@ -78,7 +78,7 @@ func c_join(pname: String, team: String, blocks: Array) -> void:
 		else:
 			var d: Dictionary = {}
 			for e in blocks:
-				if e is Array and ((e as Array).size() == 7 or (e as Array).size() == 8):
+				if e is Array and ((e as Array).size() >= 7):
 					d[Vector3i(int(e[0]), int(e[1]), int(e[2]))] = e
 			teams[team] = d
 			s_blocks.rpc_id(id, [], false)
@@ -231,7 +231,7 @@ func s_cells(list: Array) -> void:
 			mirror[c] = a
 			if world.blocks.has(c):
 				world.remove(c, false)
-			var data := BlockData.new(str(a[3]), Color.html(str(a[4])), int(a[5]), int(a[6]), float(a[7]) if a.size() > 7 else 1.0)
+			var data := BlockData.new(str(a[3]), Color.html(str(a[4])), int(a[5]), int(a[6]), BlockData.sz_from(a))
 			world.blocks[c] = data
 			world._make_node(c, data, true)
 	world.changed.emit()

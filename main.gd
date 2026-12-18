@@ -51,7 +51,7 @@ func _ready() -> void:
 
 	player = Player.new()
 	player.name = "Player"
-	player.position = Vector3(0, 0.3, 21.0)
+	player.position = Vector3(0, 1.0, float(BuildWorld.MAX_Z) + 5.0)
 	add_child(player)
 
 	avatar_root = Node3D.new()
@@ -84,6 +84,14 @@ func _ready() -> void:
 	hud.next_pressed.connect(next_level)
 	hud.undo_pressed.connect(func() -> void: build_world.undo())
 	hud.clear_pressed.connect(func() -> void: build_world.clear_all())
+	hud.resize_requested.connect(func(ax: int, st: float) -> void:
+		if scale_cell != null and build_world.blocks.has(scale_cell):
+			var nv: Vector3 = build_world.resize_block(scale_cell, ax, st)
+			hud.show_size(scale_cell, nv))
+	hud.resize_reset.connect(func() -> void:
+		if scale_cell != null and build_world.blocks.has(scale_cell):
+			build_world.reset_size(scale_cell)
+			hud.show_size(scale_cell, build_world.blocks[scale_cell].sz))
 	hud.jump_pressed.connect(func() -> void:
 		if state == "build" and player.sitting:
 			_stand_up()
@@ -235,6 +243,7 @@ func _notification(what: int) -> void:
 
 
 var _sit_cd: float = 0.0
+var scale_cell: Variant = null
 
 
 func _sit_on_cell(best: Vector3i) -> void:
@@ -306,6 +315,7 @@ func _on_build_changed() -> void:
 
 func _on_tool(t: int) -> void:
 	tool = t
+	hud.size_panel.visible = (t == HUD.Tool.SCALE)
 	match t:
 		HUD.Tool.PLACE:
 			hud.toast("Тапни по платформе или блоку — поставится выбранный блок")
@@ -316,7 +326,7 @@ func _on_tool(t: int) -> void:
 		HUD.Tool.PAINT:
 			hud.toast("Выбери цвет справа и тапни блок")
 		HUD.Tool.SCALE:
-			hud.toast("Рулетка: тапни блок — размер меняется (1 / ½ / ¼ / 1½)")
+			hud.toast("Тапни блок и растяни: ширина, высота, длина")
 		HUD.Tool.CONFIG:
 			hud.toast("Тапни Мотор или Поршень — смени, чем он управляется")
 
@@ -362,11 +372,12 @@ func _handle_tap(pos: Vector2) -> void:
 				build_world.paint_block(hit_cell as Vector3i, current_color)
 		HUD.Tool.SCALE:
 			if hit_cell != null:
-				var sc: float = build_world.scale_block(hit_cell as Vector3i)
-				if sc < 0.0:
-					hud.toast("Этот блок нельзя менять")
+				var sc: Vector3 = build_world.blocks[hit_cell as Vector3i].sz
+				if BlockDefs.get_def(build_world.blocks[hit_cell as Vector3i].type)["joint"] != "":
+					hud.toast("Этот блок нельзя растягивать")
 				else:
-					hud.toast("Размер: x%s" % str(sc))
+					scale_cell = hit_cell
+					hud.show_size(scale_cell, sc)
 		HUD.Tool.CONFIG:
 			if hit_cell != null:
 				var c: Vector3i = hit_cell as Vector3i
@@ -462,6 +473,10 @@ func _begin_run(lvl: int) -> void:
 	var crs := Course.new()
 	crs.name = "Course"
 	root.add_child(crs)
+	var mx: float = 0.0
+	for bc in build_world.blocks.keys():
+		mx = maxf(mx, absf(float(bc.x)) + 0.5 * (build_world.blocks[bc] as BlockData).sz.x)
+	crs.min_half_w = mx + 3.0
 	crs.generate(lvl)
 	var shp := Ship.new()
 	shp.name = "Ship"
@@ -499,6 +514,7 @@ func _begin_run(lvl: int) -> void:
 	hud.set_coins(lvl)
 	hud.toast("Остров %d: плыви к сокровищу по -Z! Длина: %d м" % [lvl, int(course.length)], 3.2)
 	cam.auto_follow_yaw = true
+	cam.collide_mask = 2
 	cam.distance = 15.0
 	cam.pitch = -0.4
 	cam.min_dist = 6.0
@@ -519,7 +535,7 @@ func stop_sail() -> void:
 	ship = null
 	Water.level = BUILD_WATER_LEVEL
 	add_child(build_world)
-	player.position = Vector3(0, 0.3, 10.0)
+	player.position = Vector3(0, 1.0, float(BuildWorld.MAX_Z) + 5.0)
 	player.velocity = Vector3.ZERO
 	player.sitting = false
 	player.active = true
@@ -529,10 +545,12 @@ func stop_sail() -> void:
 	state = "build"
 	hud.show_build()
 	cam.auto_follow_yaw = false
-	cam.distance = 11.0
+	cam.collide_mask = 0
+	cam.yaw = 0.0
+	cam.distance = 14.0
 	cam.pitch = -0.45
 	cam.min_dist = 4.0
-	cam.max_dist = 40.0
+	cam.max_dist = 80.0
 	cam.snap_to(player.position + Vector3(0, 1.2, 0))
 
 

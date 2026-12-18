@@ -30,6 +30,7 @@ var _time: float = 0.0
 var _geysers: Array = []
 var _ufos: Array = []
 var _gusts: Array = []
+var min_half_w: float = 0.0
 var _font: FontFile
 
 
@@ -46,7 +47,7 @@ func generate(lvl: int) -> void:
 	theme = (lvl - 1) % 3
 	_rng.seed = 4242 + lvl * 77
 	length = clampf(230.0 + 80.0 * lvl, 300.0, 900.0)
-	half_w = clampf(17.0 - lvl * 0.8, 11.0, 17.0)
+	half_w = maxf(clampf(17.0 - lvl * 0.8, 11.0, 17.0), min_half_w)
 	_build_boundaries()
 	_build_start()
 	var z: float = -45.0

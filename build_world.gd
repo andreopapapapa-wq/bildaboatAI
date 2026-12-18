@@ -5,13 +5,15 @@ extends Node3D
 
 signal changed
 
-const MIN_X := -12
-const MAX_X := 12
-const MIN_Z := -16
-const MAX_Z := 16
-const MAX_Y := 24
+const MIN_X := -20
+const MAX_X := 20
+const MIN_Z := -20
+const MAX_Z := 20
+const MAX_Y := 30
 const MAX_BLOCKS := 2500
-const SCALES: Array[float] = [1.0, 0.5, 0.25, 1.5]
+const SZ_STEP := 0.25
+const SZ_MIN := 0.25
+const SZ_MAX := 4.0
 const LAYER_BUILD := 8
 
 var blocks: Dictionary = {}  # Vector3i -> BlockData
@@ -213,7 +215,7 @@ func cycle_mode(c: Vector3i) -> int:
 		return -1
 	var b: BlockData = blocks[c]
 	var j: String = BlockDefs.get_def(b.type)["joint"]
-	if j != "motor" and j != "piston":
+	if j != "motor" and j != "piston" and j != "servo":
 		return -1
 	_push_undo(c, b.clone())
 	b.mode = (b.mode + 1) % 6
@@ -221,18 +223,28 @@ func cycle_mode(c: Vector3i) -> int:
 	return b.mode
 
 
-func scale_block(c: Vector3i) -> float:
+func resize_block(c: Vector3i, axis: int, step: float) -> Vector3:
 	if not blocks.has(c):
-		return -1.0
+		return Vector3(-1, -1, -1)
 	var b: BlockData = blocks[c]
-	if BlockDefs.is_joint(b.type):
-		return -1.0
+	if BlockDefs.get_def(b.type)["joint"] != "":
+		return Vector3(-1, -1, -1)
 	_push_undo(c, b.clone())
-	var i: int = SCALES.find(b.scl)
-	b.scl = SCALES[(i + 1) % SCALES.size()]
+	var v: Vector3 = b.sz
+	v[axis] = clampf(snappedf(v[axis] + step, SZ_STEP), SZ_MIN, SZ_MAX)
+	b.sz = v
 	_rebuild_node(c)
 	changed.emit()
-	return b.scl
+	return v
+
+
+func reset_size(c: Vector3i) -> void:
+	if blocks.has(c):
+		var b: BlockData = blocks[c]
+		_push_undo(c, b.clone())
+		b.sz = Vector3.ONE
+		_rebuild_node(c)
+		changed.emit()
 
 
 func clear_all() -> void:
@@ -277,30 +289,19 @@ func _make_node(c: Vector3i, data: BlockData, pop: bool) -> void:
 	body.collision_mask = 0
 	body.set_meta("cell", c)
 	var cs := CollisionShape3D.new()
-	match data.type:
-		"blade":
-			var bs := BoxShape3D.new()
-			bs.size = Vector3(0.98, 0.98, 0.3)
-			cs.shape = bs
-			cs.basis = BlockDefs.basis_for_dir(data.dir)
-		"rudder":
-			var rs := BoxShape3D.new()
-			rs.size = Vector3(0.3, 0.98, 0.98)
-			cs.shape = rs
-			cs.basis = BlockDefs.basis_for_dir(data.dir)
-		_:
-			if data.scl != 1.0:
-				var ss := BoxShape3D.new()
-				ss.size = Vector3.ONE * data.scl
-				cs.shape = ss
-			else:
-				cs.shape = _shape
+	var bsh := BoxShape3D.new()
+	bsh.size = BlockDefs.shape_size(data.type, data.dir, data.sz)
+	if data.type == "flag" or data.type == "balloon":
+		bsh.size = Vector3(0.98, 0.98, 0.98) * data.sz
+	cs.shape = bsh
+	cs.basis = BlockDefs.basis_for_dir(data.dir)
 	body.add_child(cs)
 	var vis := Node3D.new()
 	vis.name = "Vis"
 	vis.basis = BlockDefs.basis_for_dir(data.dir)
-	var base_scale: Vector3 = Vector3.ONE * data.scl
-	vis.scale = base_scale
+	var base_scale: Vector3 = Vector3.ONE
+	var szv: Vector3 = data.sz
+	vis.basis = Basis.from_scale(szv) * BlockDefs.basis_for_dir(data.dir)
 	body.add_child(vis)
 	var col: Color = data.display_color()
 	vis.add_child(BlockDefs.make_visual(data.type, col))
@@ -311,9 +312,10 @@ func _make_node(c: Vector3i, data: BlockData, pop: bool) -> void:
 	add_child(body)
 	nodes[c] = body
 	if pop:
-		vis.scale = base_scale * 0.4
+		var full_b: Basis = vis.basis
+		vis.basis = full_b.scaled(Vector3(0.4, 0.4, 0.4))
 		var tw: Tween = create_tween()
-		tw.tween_property(vis, "scale", base_scale, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw.tween_property(vis, "basis", full_b, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
 func _rebuild_node(c: Vector3i) -> void:
@@ -368,7 +370,7 @@ func load_array(arr: Array) -> void:
 		var c := Vector3i(int(a[0]), int(a[1]), int(a[2]))
 		if not can_place(c):
 			continue
-		var data := BlockData.new(t, Color.html(str(a[4])), int(a[5]), int(a[6]), float(a[7]) if a.size() > 7 else 1.0)
+		var data := BlockData.new(t, Color.html(str(a[4])), int(a[5]), int(a[6]), BlockData.sz_from(a))
 		blocks[c] = data
 		_make_node(c, data, false)
 	changed.emit()

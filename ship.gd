@@ -13,6 +13,8 @@ const G := 9.8
 const DRAG_LIN := 0.55
 const DRAG_QUAD := 0.035
 const ENGINE_THRUST := 48.0
+const PROP_THRUST := 34.0
+const TURBO_THRUST := 190.0
 const OUTBOARD_THRUST := 40.0
 const ROCKET_THRUST := 95.0
 const JET_THRUST := 62.0
@@ -385,10 +387,10 @@ func build(data: Dictionary, xf: Transform3D) -> String:
 				has_rocket = true
 			"cannon":
 				has_cannon = true
-			"tnt", "anchor":
+			"tnt", "anchor", "turbo", "grav", "chute":
 				has_action = true
 	for jt3 in joints:
-		if (jt3.kind == "motor" or jt3.kind == "piston") and jt3.data.channel() == 2:
+		if (jt3.kind == "motor" or jt3.kind == "piston" or jt3.kind == "servo") and jt3.data.channel() == 2:
 			has_action = true
 
 	main_bi = bodies.find(main_body)
@@ -435,7 +437,7 @@ func _rebuild_deck() -> void:
 	for s in sbs:
 		if s.body != main_body or NONWALK.has(s.type):
 			continue
-		var top: float = s.lpos.y + WALK_TOP.get(s.type, 0.5) * s.data.scl
+		var top: float = s.lpos.y + WALK_TOP.get(s.type, 0.5) * s.data.sz.y
 		var key := Vector2i(roundi(s.lpos.x), roundi(s.lpos.z))
 		if not deck.has(key):
 			deck[key] = []
@@ -605,6 +607,7 @@ func _new_body() -> RigidBody3D:
 	b.collision_layer = 1
 	b.collision_mask = 2
 	b.can_sleep = false
+	b.continuous_cd = true
 	b.linear_damp = 0.03
 	b.angular_damp = 0.25
 	b.center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
@@ -624,33 +627,20 @@ func _make_block(c: Vector3i, bd: BlockData, body: RigidBody3D) -> SB:
 	s.lpos = BuildWorld.cell_center(c)
 	s.lbasis = BlockDefs.basis_for_dir(bd.dir)
 	s.fwd_local = BlockDefs.DIRS[bd.dir]
-	var k: float = bd.scl
-	var k3: float = k * k * k
+	var k3: float = bd.volume()
 	s.mass = float(def["mass"]) * k3
-	s.hp = HP.get(bd.type, HP_DEFAULT) * clampf(k, 0.5, 1.5)
+	s.hp = HP.get(bd.type, HP_DEFAULT) * clampf(pow(k3, 1.0 / 3.0), 0.5, 2.0)
 	s.vol = float(def["vol"]) * k3
 	s.dragf = minf(s.vol, 1.0)
 	var cs := CollisionShape3D.new()
-	match bd.type:
-		"blade":
-			cs.shape = _blade_shape
-		"rudder":
-			cs.shape = _fin_shape
-		"flag":
-			cs.shape = _small_shape
-		"balloon":
-			cs.shape = _small_shape
-		_:
-			cs.shape = _box_shape
-	if k != 1.0 and bd.type != "blade" and bd.type != "rudder":
-		var ks := BoxShape3D.new()
-		ks.size = Vector3.ONE * 0.96 * k
-		cs.shape = ks
+	var shp := BoxShape3D.new()
+	shp.size = BlockDefs.shape_size(bd.type, bd.dir, bd.sz)
+	cs.shape = shp
 	cs.transform = Transform3D(s.lbasis, s.lpos)
 	body.add_child(cs)
 	s.shape_node = cs
 	var v: Node3D = BlockDefs.make_visual(bd.type, bd.display_color())
-	v.transform = Transform3D(s.lbasis.scaled(Vector3.ONE * k), s.lpos)
+	v.transform = Transform3D(Basis.from_scale(bd.sz) * s.lbasis, s.lpos)
 	body.add_child(v)
 	s.vis = v
 	s.spin_node = v.find_child("Spin", true, false) as Node3D
@@ -694,7 +684,7 @@ func _finalize_body(b: RigidBody3D, list: Array) -> void:
 func _create_joint(jt: JT) -> void:
 	var node: Joint3D
 	var fb: Basis
-	if jt.kind == "motor" or jt.kind == "hinge":
+	if jt.kind == "motor" or jt.kind == "hinge" or jt.kind == "servo":
 		node = HingeJoint3D.new()
 		fb = _frame_basis(jt.axis_local, 1)
 	else:
@@ -704,7 +694,7 @@ func _create_joint(jt: JT) -> void:
 	node.global_transform = spawn_xf * Transform3D(fb, jt.lpos)
 	node.node_a = node.get_path_to(jt.base)
 	node.node_b = node.get_path_to(jt.head)
-	if jt.kind == "motor":
+	if jt.kind == "motor" or jt.kind == "servo":
 		var hj: HingeJoint3D = node as HingeJoint3D
 		hj.set_param(HingeJoint3D.PARAM_MOTOR_MAX_IMPULSE, MOTOR_IMPULSE)
 		hj.set_flag(HingeJoint3D.FLAG_ENABLE_MOTOR, true)
@@ -713,6 +703,12 @@ func _create_joint(jt: JT) -> void:
 		var sj: SliderJoint3D = node as SliderJoint3D
 		sj.set_param(SliderJoint3D.PARAM_LINEAR_LIMIT_UPPER, 1.4 if jt.kind == "spring" else 1.25)
 		sj.set_param(SliderJoint3D.PARAM_LINEAR_LIMIT_LOWER, 0.0)
+		for pp in [SliderJoint3D.PARAM_LINEAR_LIMIT_RESTITUTION, SliderJoint3D.PARAM_LINEAR_ORTHOGONAL_RESTITUTION, SliderJoint3D.PARAM_ANGULAR_LIMIT_RESTITUTION, SliderJoint3D.PARAM_ANGULAR_ORTHOGONAL_RESTITUTION]:
+			sj.set_param(pp, 0.0)
+		sj.set_param(SliderJoint3D.PARAM_LINEAR_LIMIT_SOFTNESS, 0.15)
+		sj.set_param(SliderJoint3D.PARAM_LINEAR_ORTHOGONAL_SOFTNESS, 0.15)
+		sj.set_param(SliderJoint3D.PARAM_ANGULAR_LIMIT_SOFTNESS, 0.15)
+		sj.set_param(SliderJoint3D.PARAM_ANGULAR_ORTHOGONAL_SOFTNESS, 0.15)
 	jt.node = node
 
 
@@ -1168,6 +1164,39 @@ func _physics_process(delta: float) -> void:
 			"anchor":
 				if act_on:
 					f -= wv * 7.0
+			"prop":
+				var sideP: float = clampf(-(s.lpos.x - com_local.x) / 1.5, -1.0, 1.0)
+				var uP: float = clampf(thr + str_ * 0.5 * sideP, -0.6, 1.0)
+				f += (bas * Vector3(0, 0, -1)) * (PROP_THRUST * uP * (0.7 + 0.3 * clampf(sub * 1.4, 0.0, 1.0)))
+				s.spin = lerpf(s.spin, uP * 40.0, minf(1.0, delta * 6.0))
+				if s.spin_node != null:
+					s.spin_node.rotate_object_local(Vector3(0, 0, 1), s.spin * delta)
+			"turbo":
+				s.cooldown -= delta
+				if act_on and s.cooldown <= 0.0:
+					s.cooldown = 1.8
+					s.fuel = 0.45
+				var tb: bool = s.fuel > 0.0 and s.fuel <= 0.45
+				if tb:
+					s.fuel -= delta
+					f += (bas * Vector3(0, 0, -1)) * TURBO_THRUST
+				if s.flame != null:
+					s.flame.visible = tb
+					if tb:
+						s.flame.scale = Vector3(1, 1, randf_range(0.7, 1.2))
+			"gyro":
+				var errg: Vector3 = xf.basis.y.cross(Vector3.UP)
+				torques[bi] += (errg * 9.0 - body.angular_velocity * 1.6) * minf(body.mass, 30.0) * 0.7
+				if s.spin_node != null:
+					s.spin_node.rotate_object_local(Vector3(0, 0, 1), 12.0 * delta)
+			"grav":
+				if act_on:
+					f += Vector3.UP * 30.0 - Vector3(0, wv.y * 2.0, 0)
+				if s.glow != null:
+					s.glow.visible = act_on
+			"chute":
+				if act_on:
+					f -= Vector3(wv.x * 0.8, wv.y * (10.0 if wv.y < 0.0 else 1.0), wv.z * 0.8)
 			"tnt":
 				if act_on and s.fuel > 0.0:
 					s.fuel = 0.0
@@ -1205,6 +1234,20 @@ func _physics_process(delta: float) -> void:
 					hj.set_param(HingeJoint3D.PARAM_MOTOR_TARGET_VELOCITY, v * MOTOR_SPEED)
 				else:
 					hj.set_flag(HingeJoint3D.FLAG_ENABLE_MOTOR, false)
+			"servo":
+				var hs: HingeJoint3D = j.node as HingeJoint3D
+				var qrel := Quaternion((xfs[j.bi_base].basis.inverse() * xfs[j.bi_head].basis).orthonormalized())
+				var angs: float = 2.0 * atan2(Vector3(qrel.x, qrel.y, qrel.z).dot(j.axis_local), qrel.w)
+				if angs > PI:
+					angs -= TAU
+				elif angs < -PI:
+					angs += TAU
+				var vs: float = _channel_value(j.data) if (controls_enabled and _ctl()) else 0.0
+				var tgt: float = vs * 0.9
+				hs.set_flag(HingeJoint3D.FLAG_ENABLE_MOTOR, true)
+				hs.set_param(HingeJoint3D.PARAM_MOTOR_MAX_IMPULSE, 12.0)
+				hs.set_param(HingeJoint3D.PARAM_MOTOR_TARGET_VELOCITY, -clampf(10.0 * (tgt - angs), -8.0, 8.0))
+				j.pos = angs
 			"piston", "spring":
 				var axis_w: Vector3 = xfs[j.bi_base].basis * j.axis_local
 				var pos: float = (xfs[j.bi_head].origin - xfs[j.bi_base].origin).dot(axis_w)
@@ -1216,8 +1259,10 @@ func _physics_process(delta: float) -> void:
 					var target: float = 1.0 if v2 > 0.3 else 0.0
 					fa = clampf(PISTON_KP * (target - pos) - PISTON_KD * vrel, -PISTON_MAX, PISTON_MAX)
 				else:
-					var hm: float = clampf(j.head.mass, 0.3, 30.0)
-					fa = (70.0 + 60.0 * hm) * (SPRING_REST - pos) - (4.0 + 1.5 * hm) * vrel
+					var mh: float = maxf(j.head.mass, 0.2)
+					var mb2: float = maxf(j.base.mass, 0.2)
+					var meff: float = mh * mb2 / (mh + mb2)
+					fa = clampf(meff * (46.0 * (SPRING_REST - pos) - 6.5 * vrel), -90.0 * meff, 90.0 * meff)
 				var fv: Vector3 = axis_w * fa
 				forces[j.bi_head] += fv
 				torques[j.bi_head] += (jwp - coms[j.bi_head]).cross(fv)
