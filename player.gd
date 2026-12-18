@@ -5,7 +5,7 @@ extends CharacterBody3D
 const SPEED := 4.6
 const JUMP_VELOCITY := 6.8
 const GRAVITY := 20.0
-const ISLAND_RADIUS := 21.0
+const ISLAND_RADIUS := 43.0
 
 var visual: Character
 var move_input: Vector2 = Vector2.ZERO

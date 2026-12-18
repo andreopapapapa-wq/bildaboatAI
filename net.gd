@@ -78,7 +78,7 @@ func c_join(pname: String, team: String, blocks: Array) -> void:
 		else:
 			var d: Dictionary = {}
 			for e in blocks:
-				if e is Array and (e as Array).size() == 7:
+				if e is Array and ((e as Array).size() == 7 or (e as Array).size() == 8):
 					d[Vector3i(int(e[0]), int(e[1]), int(e[2]))] = e
 			teams[team] = d
 			s_blocks.rpc_id(id, [], false)
@@ -87,7 +87,7 @@ func c_join(pname: String, team: String, blocks: Array) -> void:
 
 @rpc("any_peer", "call_remote", "reliable")
 func c_cells(list: Array) -> void:
-	if not is_server or list.size() > 400:
+	if not is_server or list.size() > 3000:
 		return
 	var id: int = multiplayer.get_remote_sender_id()
 	if not players.has(id):
@@ -100,11 +100,11 @@ func c_cells(list: Array) -> void:
 		if not (e is Array):
 			continue
 		var a: Array = e
-		if a.size() == 3 or a.size() == 7:
+		if a.size() == 3 or a.size() >= 7:
 			var c := Vector3i(int(a[0]), int(a[1]), int(a[2]))
 			if a.size() == 3:
 				d.erase(c)
-			elif d.size() < 300:
+			elif d.size() < 2600:
 				d[c] = a
 	for pid in players.keys():
 		if pid != id and (players[pid] as Dictionary)["team"] == team:
@@ -227,11 +227,11 @@ func s_cells(list: Array) -> void:
 		if a.size() == 3:
 			mirror.erase(c)
 			world.remove(c, false)
-		elif a.size() == 7 and BlockDefs.DEFS.has(str(a[3])) and world.in_bounds(c):
+		elif a.size() >= 7 and BlockDefs.DEFS.has(str(a[3])) and world.in_bounds(c):
 			mirror[c] = a
 			if world.blocks.has(c):
 				world.remove(c, false)
-			var data := BlockData.new(str(a[3]), Color.html(str(a[4])), int(a[5]), int(a[6]))
+			var data := BlockData.new(str(a[3]), Color.html(str(a[4])), int(a[5]), int(a[6]), float(a[7]) if a.size() > 7 else 1.0)
 			world.blocks[c] = data
 			world._make_node(c, data, true)
 	world.changed.emit()

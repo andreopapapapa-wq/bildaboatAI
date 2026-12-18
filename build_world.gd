@@ -5,12 +5,13 @@ extends Node3D
 
 signal changed
 
-const MIN_X := -5
-const MAX_X := 5
-const MIN_Z := -7
-const MAX_Z := 7
-const MAX_Y := 9
-const MAX_BLOCKS := 260
+const MIN_X := -12
+const MAX_X := 12
+const MIN_Z := -16
+const MAX_Z := 16
+const MAX_Y := 24
+const MAX_BLOCKS := 2500
+const SCALES: Array[float] = [1.0, 0.5, 0.25, 1.5]
 const LAYER_BUILD := 8
 
 var blocks: Dictionary = {}  # Vector3i -> BlockData
@@ -44,15 +45,15 @@ func _build_island() -> void:
 	island.collision_mask = 0
 	var cs := CollisionShape3D.new()
 	var cyl := CylinderShape3D.new()
-	cyl.radius = 22.0
+	cyl.radius = 44.0
 	cyl.height = 1.4
 	cs.shape = cyl
 	cs.position = Vector3(0, -0.75, 0)
 	island.add_child(cs)
 	add_child(island)
-	var m1: MeshInstance3D = BlockDefs._cyl(island, 22.0, 22.5, 1.4, Vector3(0, -0.75, 0), Color(0.95, 0.82, 0.5), Vector3.ZERO, 0.0, 0.95, 0.0, 40)
-	var m2: MeshInstance3D = BlockDefs._cyl(island, 21.0, 21.0, 0.05, Vector3(0, -0.03, 0), Color(0.27, 0.6, 0.2), Vector3.ZERO, 0.0, 0.95, 0.0, 40)
-	var m3: MeshInstance3D = BlockDefs._cyl(island, 14.0, 14.0, 0.06, Vector3(0, -0.02, 0), Color(0.95, 0.82, 0.5), Vector3.ZERO, 0.0, 0.95, 0.0, 40)
+	var m1: MeshInstance3D = BlockDefs._cyl(island, 44.0, 45.0, 1.4, Vector3(0, -0.75, 0), Color(0.95, 0.82, 0.5), Vector3.ZERO, 0.0, 0.95, 0.0, 40)
+	var m2: MeshInstance3D = BlockDefs._cyl(island, 43.0, 43.0, 0.05, Vector3(0, -0.03, 0), Color(0.27, 0.6, 0.2), Vector3.ZERO, 0.0, 0.95, 0.0, 40)
+	var m3: MeshInstance3D = BlockDefs._cyl(island, 30.0, 30.0, 0.06, Vector3(0, -0.02, 0), Color(0.95, 0.82, 0.5), Vector3.ZERO, 0.0, 0.95, 0.0, 40)
 	for pr in [[m1, 11, 0.35], [m2, 12, 0.5], [m3, 13, 0.3]]:
 		var gm := StandardMaterial3D.new()
 		var base: StandardMaterial3D = (pr[0] as MeshInstance3D).material_override
@@ -96,14 +97,14 @@ func _build_island() -> void:
 	# Пальмы и камни
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7
-	for i in 11:
+	for i in 22:
 		var ang: float = rng.randf() * TAU
-		var rad: float = rng.randf_range(12.5, 19.5)
+		var rad: float = rng.randf_range(32.0, 41.0)
 		var p := Vector3(cos(ang) * rad, 0.0, sin(ang) * rad)
 		_palm(p, rng)
-	for i in 9:
+	for i in 16:
 		var ang2: float = rng.randf() * TAU
-		var rad2: float = rng.randf_range(11.5, 20.0)
+		var rad2: float = rng.randf_range(31.0, 42.0)
 		var r: float = rng.randf_range(0.5, 1.1)
 		BlockDefs._sph(self, r, Vector3(cos(ang2) * rad2, r * 0.3, sin(ang2) * rad2), Color(0.55, 0.55, 0.6), 0.0, 0.9, 0.0, 7)
 
@@ -220,6 +221,20 @@ func cycle_mode(c: Vector3i) -> int:
 	return b.mode
 
 
+func scale_block(c: Vector3i) -> float:
+	if not blocks.has(c):
+		return -1.0
+	var b: BlockData = blocks[c]
+	if BlockDefs.is_joint(b.type):
+		return -1.0
+	_push_undo(c, b.clone())
+	var i: int = SCALES.find(b.scl)
+	b.scl = SCALES[(i + 1) % SCALES.size()]
+	_rebuild_node(c)
+	changed.emit()
+	return b.scl
+
+
 func clear_all() -> void:
 	for c in nodes.keys():
 		(nodes[c] as Node).queue_free()
@@ -274,11 +289,18 @@ func _make_node(c: Vector3i, data: BlockData, pop: bool) -> void:
 			cs.shape = rs
 			cs.basis = BlockDefs.basis_for_dir(data.dir)
 		_:
-			cs.shape = _shape
+			if data.scl != 1.0:
+				var ss := BoxShape3D.new()
+				ss.size = Vector3.ONE * data.scl
+				cs.shape = ss
+			else:
+				cs.shape = _shape
 	body.add_child(cs)
 	var vis := Node3D.new()
 	vis.name = "Vis"
 	vis.basis = BlockDefs.basis_for_dir(data.dir)
+	var base_scale: Vector3 = Vector3.ONE * data.scl
+	vis.scale = base_scale
 	body.add_child(vis)
 	var col: Color = data.display_color()
 	vis.add_child(BlockDefs.make_visual(data.type, col))
@@ -289,9 +311,9 @@ func _make_node(c: Vector3i, data: BlockData, pop: bool) -> void:
 	add_child(body)
 	nodes[c] = body
 	if pop:
-		vis.scale = Vector3(0.4, 0.4, 0.4)
+		vis.scale = base_scale * 0.4
 		var tw: Tween = create_tween()
-		tw.tween_property(vis, "scale", Vector3.ONE, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw.tween_property(vis, "scale", base_scale, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
 func _rebuild_node(c: Vector3i) -> void:
@@ -346,7 +368,7 @@ func load_array(arr: Array) -> void:
 		var c := Vector3i(int(a[0]), int(a[1]), int(a[2]))
 		if not can_place(c):
 			continue
-		var data := BlockData.new(t, Color.html(str(a[4])), int(a[5]), int(a[6]))
+		var data := BlockData.new(t, Color.html(str(a[4])), int(a[5]), int(a[6]), float(a[7]) if a.size() > 7 else 1.0)
 		blocks[c] = data
 		_make_node(c, data, false)
 	changed.emit()

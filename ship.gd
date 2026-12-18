@@ -32,6 +32,7 @@ const CANNON_SPEED := 26.0
 const HP := {"wood": 40.0, "metal": 140.0, "float": 28.0, "glass": 14.0, "tnt": 18.0, "helm": 99999.0}
 const HP_DEFAULT := 55.0
 const WALK_TOP := {"seat": 0.06, "helm": 0.06, "engine": 0.42, "outboard": 0.5, "cannon": 0.4, "rocket": 0.3, "anchor": 0.35, "glass": 0.46, "jet": 0.35}
+const INERT: Array[String] = ["wood", "metal", "glass", "float", "flag"]
 const NONWALK: Array[String] = ["flag", "balloon", "blade", "rudder", "magnet"]
 const MASK_SHADER := """
 shader_type spatial;
@@ -43,6 +44,7 @@ void fragment() {
 
 class SB:
 	var hp: float = 55.0
+	var inert: bool = false
 	var shape_node: CollisionShape3D
 	var cell: Vector3i
 	var data: BlockData
@@ -88,6 +90,9 @@ var main_body: RigidBody3D
 var helm: SB
 var cur_seat: SB
 var sit_cd: float = 0.0
+var _tick_n: int = 0
+var _cache_f: Array[Vector3] = []
+var _cache_t: Array[Vector3] = []
 var climb_t: float = 0.0
 var climb_cd: float = 0.0
 var spawn_xf: Transform3D = Transform3D.IDENTITY
@@ -406,7 +411,7 @@ func _make_water_mask() -> void:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	var bm := BoxMesh.new()
-	bm.size = Vector3(1.0, 1.0, 1.0)
+	bm.size = Vector3(0.9, 0.9, 0.9)
 	mm.mesh = bm
 	mm.instance_count = cells.size()
 	for k in cells.size():
@@ -430,7 +435,7 @@ func _rebuild_deck() -> void:
 	for s in sbs:
 		if s.body != main_body or NONWALK.has(s.type):
 			continue
-		var top: float = s.lpos.y + WALK_TOP.get(s.type, 0.5)
+		var top: float = s.lpos.y + WALK_TOP.get(s.type, 0.5) * s.data.scl
 		var key := Vector2i(roundi(s.lpos.x), roundi(s.lpos.z))
 		if not deck.has(key):
 			deck[key] = []
@@ -537,6 +542,7 @@ func _process_hits() -> void:
 
 
 func _break_block(s: SB) -> void:
+	_cache_f = []
 	if not sbs.has(s):
 		return
 	sbs.erase(s)
@@ -613,13 +619,16 @@ func _make_block(c: Vector3i, bd: BlockData, body: RigidBody3D) -> SB:
 	s.cell = c
 	s.data = bd
 	s.type = bd.type
+	s.inert = INERT.has(bd.type)
 	s.body = body
 	s.lpos = BuildWorld.cell_center(c)
 	s.lbasis = BlockDefs.basis_for_dir(bd.dir)
 	s.fwd_local = BlockDefs.DIRS[bd.dir]
-	s.mass = def["mass"]
-	s.hp = HP.get(bd.type, HP_DEFAULT)
-	s.vol = def["vol"]
+	var k: float = bd.scl
+	var k3: float = k * k * k
+	s.mass = float(def["mass"]) * k3
+	s.hp = HP.get(bd.type, HP_DEFAULT) * clampf(k, 0.5, 1.5)
+	s.vol = float(def["vol"]) * k3
 	s.dragf = minf(s.vol, 1.0)
 	var cs := CollisionShape3D.new()
 	match bd.type:
@@ -633,11 +642,15 @@ func _make_block(c: Vector3i, bd: BlockData, body: RigidBody3D) -> SB:
 			cs.shape = _small_shape
 		_:
 			cs.shape = _box_shape
+	if k != 1.0 and bd.type != "blade" and bd.type != "rudder":
+		var ks := BoxShape3D.new()
+		ks.size = Vector3.ONE * 0.96 * k
+		cs.shape = ks
 	cs.transform = Transform3D(s.lbasis, s.lpos)
 	body.add_child(cs)
 	s.shape_node = cs
 	var v: Node3D = BlockDefs.make_visual(bd.type, bd.display_color())
-	v.transform = Transform3D(s.lbasis, s.lpos)
+	v.transform = Transform3D(s.lbasis.scaled(Vector3.ONE * k), s.lpos)
 	body.add_child(v)
 	s.vis = v
 	s.spin_node = v.find_child("Spin", true, false) as Node3D
@@ -1029,6 +1042,13 @@ func _physics_process(delta: float) -> void:
 		grace -= delta
 	_process_hits()
 	_char_step(delta)
+	# Большие корабли: силы считаем через тик (30 Гц), иначе телефон не тянет
+	_tick_n += 1
+	if sbs.size() > 450 and _tick_n % 2 == 0 and _cache_f.size() == bodies.size():
+		for ci in bodies.size():
+			bodies[ci].apply_central_force(_cache_f[ci])
+			bodies[ci].apply_torque(_cache_t[ci])
+		return
 	var to_break: Array[SB] = []
 	var thr: float = throttle if (controls_enabled and _ctl()) else 0.0
 	var str_: float = steer if (controls_enabled and _ctl()) else 0.0
@@ -1050,15 +1070,23 @@ func _physics_process(delta: float) -> void:
 
 	var has_current: bool = current_fn.is_valid()
 	var magnets: Array[Vector3] = []
+	var body_curs: Array[Vector3] = []
+	for bi0 in n:
+		body_curs.append(current_fn.call(coms[bi0]) if has_current else Vector3.ZERO)
 
 	for s in sbs:
 		var bi: int = s.bi
 		var xf: Transform3D = xfs[bi]
 		var body: RigidBody3D = s.body
 		var wp: Vector3 = xf * s.lpos
+		if s.inert and wp.y > 3.2:
+			s.sub = 0.0
+			continue
 		var rel: Vector3 = wp - coms[bi]
 		var wv: Vector3 = body.linear_velocity + body.angular_velocity.cross(rel)
-		var cur: Vector3 = current_fn.call(wp) if has_current else Vector3.ZERO
+		var cur: Vector3 = Vector3.ZERO
+		if has_current:
+			cur = body_curs[bi] if s.inert else current_fn.call(wp)
 		var vr: Vector3 = wv - cur
 		var depth: float = Water.height(wp.x, wp.z) - wp.y
 		var sub: float = clampf(depth + 0.5, 0.0, 1.0)
@@ -1198,6 +1226,8 @@ func _physics_process(delta: float) -> void:
 				if j.coil != null:
 					j.coil.scale.z = clampf((0.89 + pos) / 0.89, 0.3, 3.5)
 
+	_cache_f = forces.duplicate()
+	_cache_t = torques.duplicate()
 	for i in n:
 		bodies[i].apply_central_force(forces[i])
 		bodies[i].apply_torque(torques[i])

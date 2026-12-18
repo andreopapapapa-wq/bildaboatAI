@@ -2,7 +2,7 @@ extends Node3D
 ## Главная сцена: связывает остров-верфь, трассу, корабль, камеру и интерфейс.
 
 const SAVE_PATH := "user://save.json"
-const REACH := 20.0
+const REACH := 50.0
 const BUILD_WATER_LEVEL := -0.9
 
 var state: String = "build"  # build | sail | won
@@ -51,7 +51,7 @@ func _ready() -> void:
 
 	player = Player.new()
 	player.name = "Player"
-	player.position = Vector3(0, 0.3, 10.0)
+	player.position = Vector3(0, 0.3, 21.0)
 	add_child(player)
 
 	avatar_root = Node3D.new()
@@ -315,6 +315,8 @@ func _on_tool(t: int) -> void:
 			hud.toast("Тапни блок со стрелкой — он повернётся")
 		HUD.Tool.PAINT:
 			hud.toast("Выбери цвет справа и тапни блок")
+		HUD.Tool.SCALE:
+			hud.toast("Рулетка: тапни блок — размер меняется (1 / ½ / ¼ / 1½)")
 		HUD.Tool.CONFIG:
 			hud.toast("Тапни Мотор или Поршень — смени, чем он управляется")
 
@@ -358,6 +360,13 @@ func _handle_tap(pos: Vector2) -> void:
 		HUD.Tool.PAINT:
 			if hit_cell != null:
 				build_world.paint_block(hit_cell as Vector3i, current_color)
+		HUD.Tool.SCALE:
+			if hit_cell != null:
+				var sc: float = build_world.scale_block(hit_cell as Vector3i)
+				if sc < 0.0:
+					hud.toast("Этот блок нельзя менять")
+				else:
+					hud.toast("Размер: x%s" % str(sc))
 		HUD.Tool.CONFIG:
 			if hit_cell != null:
 				var c: Vector3i = hit_cell as Vector3i

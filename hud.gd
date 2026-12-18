@@ -16,9 +16,9 @@ signal tool_changed(tool: int)
 signal block_selected(type: String)
 signal color_selected(c: Color)
 
-enum Tool { PLACE, REMOVE, ROTATE, PAINT, CONFIG }
+enum Tool { PLACE, REMOVE, ROTATE, PAINT, CONFIG, SCALE }
 
-const TOOL_NAMES: Array[String] = ["Поставить", "Убрать", "Повернуть", "Красить", "Настроить"]
+const TOOL_NAMES: Array[String] = ["Поставить", "Убрать", "Повернуть", "Красить", "Настроить", "Рулетка"]
 const COLORS: Array[Color] = [
 	Color(0, 0, 0, 0),
 	Color(0.90, 0.22, 0.22), Color(0.98, 0.55, 0.15), Color(1.0, 0.85, 0.2),
@@ -185,12 +185,12 @@ func _build_build_ui() -> void:
 
 	# Инструменты слева
 	var tools := VBoxContainer.new()
-	tools.position = Vector2(14, 150)
-	tools.add_theme_constant_override("separation", 6)
+	tools.position = Vector2(14, 130)
+	tools.add_theme_constant_override("separation", 4)
 	build_ui.add_child(tools)
 	var group := ButtonGroup.new()
 	for i in TOOL_NAMES.size():
-		var tb: Button = _mk_button(TOOL_NAMES[i], 150, 54)
+		var tb: Button = _mk_button(TOOL_NAMES[i], 150, 46)
 		tb.toggle_mode = true
 		tb.button_group = group
 		tb.button_pressed = (i == 0)
