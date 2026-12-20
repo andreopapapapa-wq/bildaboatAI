@@ -59,6 +59,7 @@ class SB:
 	var mass: float = 0.5
 	var vol: float = 1.0
 	var dragf: float = 1.0
+	var extent_size: Vector3 = Vector3.ONE
 	var vis: Node3D
 	var spin_node: Node3D
 	var flame: Node3D
@@ -93,6 +94,7 @@ var helm: SB
 var cur_seat: SB
 var sit_cd: float = 0.0
 var _tick_n: int = 0
+var _pending_dt: float = 0.0
 var _cache_f: Array[Vector3] = []
 var _cache_t: Array[Vector3] = []
 var climb_t: float = 0.0
@@ -635,6 +637,8 @@ func _make_block(c: Vector3i, bd: BlockData, body: RigidBody3D) -> SB:
 	var cs := CollisionShape3D.new()
 	var shp := BoxShape3D.new()
 	shp.size = BlockDefs.shape_size(bd.type, bd.dir, bd.sz)
+	# Размеры в осях корпуса до поворота всего корабля.
+	s.extent_size = (s.lbasis * shp.size).abs()
 	cs.shape = shp
 	cs.transform = Transform3D(s.lbasis, s.lpos)
 	body.add_child(cs)
@@ -672,9 +676,10 @@ func _finalize_body(b: RigidBody3D, list: Array) -> void:
 	for s in list:
 		var sb2: SB = s
 		var r: Vector3 = sb2.lpos - com
-		inertia.x += sb2.mass * (r.y * r.y + r.z * r.z + 0.17)
-		inertia.y += sb2.mass * (r.x * r.x + r.z * r.z + 0.17)
-		inertia.z += sb2.mass * (r.x * r.x + r.y * r.y + 0.17)
+		var sq: Vector3 = sb2.extent_size * sb2.extent_size
+		inertia.x += sb2.mass * (r.y * r.y + r.z * r.z + (sq.y + sq.z) / 12.0)
+		inertia.y += sb2.mass * (r.x * r.x + r.z * r.z + (sq.x + sq.z) / 12.0)
+		inertia.z += sb2.mass * (r.x * r.x + r.y * r.y + (sq.x + sq.y) / 12.0)
 	inertia = inertia.max(Vector3(0.05, 0.05, 0.05))
 	b.mass = m
 	b.center_of_mass = com
@@ -1040,11 +1045,14 @@ func _physics_process(delta: float) -> void:
 	_char_step(delta)
 	# Большие корабли: силы считаем через тик (30 Гц), иначе телефон не тянет
 	_tick_n += 1
+	_pending_dt += delta
 	if sbs.size() > 450 and _tick_n % 2 == 0 and _cache_f.size() == bodies.size():
 		for ci in bodies.size():
 			bodies[ci].apply_central_force(_cache_f[ci])
 			bodies[ci].apply_torque(_cache_t[ci])
 		return
+	delta = _pending_dt
+	_pending_dt = 0.0
 	var to_break: Array[SB] = []
 	var thr: float = throttle if (controls_enabled and _ctl()) else 0.0
 	var str_: float = steer if (controls_enabled and _ctl()) else 0.0
@@ -1066,8 +1074,10 @@ func _physics_process(delta: float) -> void:
 
 	var has_current: bool = current_fn.is_valid()
 	var magnets: Array[Vector3] = []
+	var vertical_axes: Array[Vector3] = []
 	var body_curs: Array[Vector3] = []
 	for bi0 in n:
+		vertical_axes.append((xfs[bi0].basis.transposed() * Vector3.UP).abs())
 		body_curs.append(current_fn.call(coms[bi0]) if has_current else Vector3.ZERO)
 
 	for s in sbs:
@@ -1075,7 +1085,8 @@ func _physics_process(delta: float) -> void:
 		var xf: Transform3D = xfs[bi]
 		var body: RigidBody3D = s.body
 		var wp: Vector3 = xf * s.lpos
-		if s.inert and wp.y > 3.2:
+		var height: float = maxf(0.01, vertical_axes[bi].dot(s.extent_size))
+		if s.inert and wp.y - height * 0.5 > 2.7:
 			s.sub = 0.0
 			continue
 		var rel: Vector3 = wp - coms[bi]
@@ -1085,9 +1096,9 @@ func _physics_process(delta: float) -> void:
 			cur = body_curs[bi] if s.inert else current_fn.call(wp)
 		var vr: Vector3 = wv - cur
 		var depth: float = Water.height(wp.x, wp.z) - wp.y
-		var sub: float = clampf(depth + 0.5, 0.0, 1.0)
+		var sub: float = clampf(depth / height + 0.5, 0.0, 1.0)
 		s.sub = sub
-		if depth > 2.2 and s.hp < 9000.0:
+		if sub >= 1.0 and depth > 2.2 and s.hp < 9000.0:
 			s.hp -= 7.0 * delta
 			if s.hp <= 0.0:
 				to_break.append(s)
@@ -1271,8 +1282,10 @@ func _physics_process(delta: float) -> void:
 				if j.coil != null:
 					j.coil.scale.z = clampf((0.89 + pos) / 0.89, 0.3, 3.5)
 
-	_cache_f = forces.duplicate()
-	_cache_t = torques.duplicate()
+	# Массивы создаются заново на каждом расчёте. После разрушения силы устарели.
+	if sbs.size() > 450 and to_break.is_empty():
+		_cache_f = forces
+		_cache_t = torques
 	for i in n:
 		bodies[i].apply_central_force(forces[i])
 		bodies[i].apply_torque(torques[i])
